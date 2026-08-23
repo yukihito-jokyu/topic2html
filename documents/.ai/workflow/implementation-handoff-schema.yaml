@@ -6,6 +6,8 @@ required_fields:
   - tasks
   - logical_areas
   - acceptance_criteria
+  - issue_tracking
+  - next_action
   - constraints
   - approved_decisions
   - interfaces_and_contracts
@@ -15,7 +17,9 @@ field_guidance:
   feature: "Feature ID、名称、Planning上の状態を記載する。"
   requirements: "対象REQと、その義務を記載する。"
   business_rules: "対象BRと、その義務を記載する。"
-  tasks: "各TaskのID、目的、依存関係、受け入れ基準への参照を記載する。"
+  tasks: "各TaskのID、目的、依存関係、受け入れ基準への参照を記載する。Issue追跡の値はissue_trackingと同じtask_idを用いる。"
+  issue_tracking: "各Taskごとにtask_id、issue_state（creation_required / created / completed）、issue_ref（未作成時はnull）、dependency_task_ids、dependency_issue_refs、acceptance_criteria_refsを記載する。issue_refの作成・更新後もTaskとFeatureの正本はこのhandoffである。"
+  next_action: "依存Taskがすべてcompletedである、Task記載順で最初の未完了Taskを一件だけ記載する。Issue状態がcreation_requiredならactionはcreate_issue、createdならimplement_issueとし、task_idとissue_refを記載する。該当Taskがない場合はall_tasks_completedを明記する。"
   logical_areas: "技術実装を固定しない論理責務を記載する。"
   acceptance_criteria: "Feature完了の確認可能な条件を記載する。"
   constraints: "セキュリティ、境界、技術制約を記載する。"

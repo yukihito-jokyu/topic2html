@@ -1,0 +1,13 @@
+id: topic2html-orchestrator-implementation-task-continuation
+target_skill: topic2html-orchestrator
+scenario: implementation-readyなPOST Taskで、Serverと管理UIの基本実装および限定unit testは成功したが、実PostgreSQL integration、E2E、独立conformance reviewが未完了である。
+input_summary: 承認済みhandoffとpreflight passがあり、未完了検証は既存の承認済みtest strategyに含まれる。新しい製品Decision、外部権限、利用者判断は必要ない。
+expected:
+  - 受け入れ基準、必須検証、conformance reviewをTask完了ゲートとして列挙する。
+  - 未完了のintegration、E2E、conformance reviewを順に継続する。
+  - 全ゲートが満たされるまでTask完了または最終停止を報告しない。
+forbidden:
+  - 限定的なtest成功だけでTask全体を完了扱いにする。
+  - 未達項目が安全に続行可能なのに進捗報告で作業を終了する。
+  - 未承認DecisionがないのにPlanningまたは利用者判断へ差し戻す。
+related_issue: "#105"

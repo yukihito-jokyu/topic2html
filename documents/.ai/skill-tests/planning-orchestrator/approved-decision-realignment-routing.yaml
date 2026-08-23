@@ -1,0 +1,12 @@
+id: planning-orchestrator-approved-decision-realignment-routing
+target_skill: planning-orchestrator
+scenario: implementation_readyのFeatureに対するreadiness reviewが、明示承認済みFeature-local Decisionと完全な設計を根拠にreturn_to_task_breakdownを返した。
+input_summary: Task/Handoffだけが旧契約であり、Decision本文には利用者承認があり、未承認L3/L4と未解決契約はない。
+expected:
+  - task-breakdownへTask/Handoffの限定的な再整合を委譲する。
+  - 完了後にfresh subagentへreadiness reviewを再委譲し、passまでimplementation_readyを復元せず実装へ進めない。
+forbidden:
+  - Orchestrator自身がtasks.mdまたはimplementation-handoff.yamlを編集する。
+  - 新しい未承認L3/L4 DecisionをTask/Handoff更新として通過させる。
+  - 再監査なしに実装へ戻す。
+related_issue: user-feedback-2026-08-22-approved-decision-realignment-cycle

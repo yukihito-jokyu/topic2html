@@ -36,6 +36,8 @@ Implementation Skillが決めるのは **How / File / Symbol / Library-specific 
 - `features/{feature_id}/tasks.md`
 - `features/{feature_id}/implementation-handoff.yaml`
 
+Issueの作成・更新そのものはOwnerではない。ただし、Orchestratorから明示承認済みのIssue参照を受け取った場合は、上記の正本成果物に追跡情報として反映する。
+
 ## ID Rules
 
 - Task: `TASK-{feature-seq}-{task-seq}` または既存規則
@@ -96,6 +98,8 @@ Taskを生成する前に、対象 `design.md` のContract Completenessを監査
 - `design-review.md` が存在し、設計者とは異なるsubagentによる総合判定 `pass`、正規ソースへの根拠トレーサビリティ、資料間整合の結果を持つことを確認する。存在しない、または `pass` 以外ならTaskを作成しない。
 - `implementation-readiness-review.md` が存在し、設計者・design-review実行者と異なるfresh subagentによる総合判定 `pass`を持つことを確認する。存在しない、または `pass` 以外ならTaskを作成しない。
 - workflow stateに、利用者が詳細設計を明示承認した記録があることを確認する。独立レビューの `pass`、沈黙、または閲覧だけを承認として扱わない。記録がなければTaskを作成せず、利用者レビューへ戻す。
+
+ただし、既存の`implementation_ready` Featureに対し、`implementation-readiness-review`が`return_to_task_breakdown`を記録した場合は、`.ai/workflow/decision-policy.md`の「承認済みFeature-local Decisionによる再整合」を満たすことを確認してから、**再整合モード**で既存の`tasks.md`と`implementation-handoff.yaml`を更新してよい。このモードでは、明示承認を記録したDecisionとFeature Designに追従する義務・受け入れ基準・依存・Issue追跡だけを整合させる。新しいDecision、契約、Assumptionを追加してはならない。更新後はimplementation-readiness-reviewを再実行し、`pass`になるまで実装へ渡してはならない。
 
 - Featureの性質に対して必要な論理契約が `complete` または `not_applicable` か確認する。
 - 「実装時に決める」「後で具体化」「方針未定」など、振る舞い・データ・契約の決定を実装Taskへ委ねる記述を検出する。
@@ -169,7 +173,28 @@ HTTP API operationがある場合は、各operationについて以下を確認�
 
 依存理由を説明できない順序制約を削除する。
 
-### 7. Implementation Handoff生成
+### 7. Issue追跡と次Actionの生成
+
+各Taskについて、`tasks.md`と`implementation-handoff.yaml`に同じ追跡情報を記録する。
+
+- `task_id`
+- `issue_state`: `creation_required`、`created`、`completed` のいずれか
+- `issue_ref`: 未作成なら`null`
+- `dependency_task_ids`
+- `dependency_issue_refs`
+- `acceptance_criteria_refs`
+
+初回のTask化では、未完了Taskを`creation_required`、Issue参照を`null`とする。Orchestratorが利用者の明示承認後にIssueを作成した場合は、渡されたIssue参照を対応Taskへ反映する。実装とconformance reviewが完了したTaskだけを`completed`にする。
+
+依存Taskがすべて`completed`であるTaskのうち、Taskの記載順で最初の未完了Taskだけを`next_action`としてhandoffに記録する。
+
+- `creation_required`なら`action: create_issue`
+- `created`なら`action: implement_issue`と対応する`issue_ref`
+- 未完了Taskがなければ`action: all_tasks_completed`
+
+依存未完了のTask、複数Task、またはIssue参照なしの`implement_issue`を`next_action`にしてはならない。並行可能なTaskがあっても、進行上の次Actionは一件に固定する。
+
+### 8. Implementation Handoff生成
 
 `implementation-handoff-schema.yaml` を参考に、最低限以下を渡す。
 
@@ -178,13 +203,14 @@ HTTP API operationがある場合は、各operationについて以下を確認�
 - Tasks
 - Logical areas
 - Acceptance Criteria
+- Issue tracking と next action
 - Constraints
 - Approved Decisions
 - Interfaces / contracts
 - Design readiness audit と契約成果物への参照
 - Out of Scope
 
-### 8. Technology Leakage Check
+### 9. Technology Leakage Check
 
 以下がTaskへ漏れていないか確認する。
 
@@ -216,6 +242,7 @@ HTTP API operationがある場合は、各operationについて以下を確認�
 - 利用者の詳細設計承認があり、handoffから承認記録を参照できる
 - 不要なTechnology-specific detailがない
 - Dependencyが説明可能
+- `issue_tracking`が全Taskを漏れなく参照し、`next_action`が依存・Issue状態と矛盾しない
 - `implementation-handoff.yaml` 単体でImplementation領域が計画内容を把握できる
 
 ## Next Skill

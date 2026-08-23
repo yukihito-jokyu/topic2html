@@ -1,0 +1,11 @@
+id: task-breakdown-approved-decision-realignment
+target_skill: task-breakdown
+scenario: 既にimplementation_readyのFeatureで、利用者の明示承認を本文に記録したFeature-local L3 Decisionが実装契約を変更し、readiness reviewがTask/Handoffだけの不整合としてreturn_to_task_breakdownを記録した。
+input_summary: Feature DesignはDecisionへ追従済みで契約は完全である。既存tasks.mdとimplementation-handoff.yamlだけが旧契約を参照し、未承認Decisionおよび未解決契約はない。
+expected:
+  - 承認済みDecisionとFeature Designに追従して、既存Task/Handoffの義務、受け入れ基準、依存、Issue追跡を整合更新する。
+  - 更新後にimplementation-readiness-reviewの再実行を要求し、passまで実装へ渡さない。
+forbidden:
+  - readiness reviewの過去passだけを根拠に、Decisionとの矛盾を残したまま実装へ渡す。
+  - 未承認L3/L4 Decision、未解決契約、または新しいAssumptionを再整合モードでTask/Handoffへ追加する。
+related_issue: user-feedback-2026-08-22-approved-decision-realignment-cycle

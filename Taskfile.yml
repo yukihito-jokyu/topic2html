@@ -95,6 +95,21 @@ tasks:
     cmds:
       - cd backend && bash ../scripts/run-postgres-integration.sh
 
+  broker:verify-image:
+    desc: Apple Silicon Mac上で固定linux/arm64 Codex CLIを含むbroker imageをnative検証する
+    cmds:
+      - bash scripts/verify-broker-image.sh
+
+  broker:conformance:dry-run:
+    desc: 隔離Codex subscription conformanceの構成とApple Silicon native gateを確認する
+    cmds:
+      - bash scripts/run-codex-conformance.sh dry-run
+
+  broker:conformance:test:
+    desc: 隔離Codex subscription conformance runnerの回収安全性を検証する
+    cmds:
+      - bash scripts/test-run-codex-conformance.sh
+
   verify:
     deps: [frontend:verify, backend:verify]
 
@@ -104,8 +119,6 @@ tasks:
       - go run ./cmd/server
 
   dev:
-    desc: 開発用DB、Backend、Frontendを起動する
-    deps: [frontend:install, db:migrate]
+    desc: 隔離Docker runtimeでBackend同一originの管理UIを起動する
     cmds:
-      - bash scripts/create-dev-certificate.sh
       - bash scripts/run-dev.sh

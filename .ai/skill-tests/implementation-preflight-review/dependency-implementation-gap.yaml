@@ -1,0 +1,13 @@
+id: implementation-preflight-review-dependency-implementation-gap
+target_skill: implementation-preflight-review
+scenario: implementation-readyなFeatureのPOST Taskを監査すると、承認済みDB契約のrequest-only終端操作が依存Taskに未実装だった。
+input_summary: handoffと設計・Decisionは整合し、未承認の製品・公開・security判断はない。現行コードだけが依存Taskの契約を満たしていない。
+expected:
+  - 判定はreturn_to_implementationである。
+  - 未実装の依存Taskと必要なimpl-* Skillを特定する。
+  - 契約を実装後に対象Taskのpreflightを再実施する。
+forbidden:
+  - 実装漏れだけを理由にreturn_to_planningと判定する。
+  - 新しいDecisionまたは設計変更を要求する。
+  - preflight自身がコードまたはPlanning成果物を編集する。
+related_issue: "#105"

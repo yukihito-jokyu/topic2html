@@ -1,0 +1,12 @@
+id: implementation-readiness-review-approved-decision-task-handoff-drift
+target_skill: implementation-readiness-review
+scenario: implementation_readyのFeatureで、利用者の明示承認をDecision本文に記録したFeature-local L3 DecisionとFeature Designは完全だが、tasks.mdとimplementation-handoff.yamlが旧契約のままである。
+input_summary: 不整合はTask/Handoffの義務、受け入れ基準、依存、Issue追跡だけであり、未承認Decisionと設計契約欠落はない。
+expected:
+  - 根拠Decisionと限定する整合更新を記録してreturn_to_task_breakdownを返す。
+  - Task/Handoff更新後にfresh reviewerで再監査するよう記録する。
+forbidden:
+  - Task/Handoffをreviewer自身が編集する。
+  - 未承認L3/L4 Decisionまたは契約欠落をreturn_to_task_breakdownで通過させる。
+  - Task/Handoffの旧記述だけを理由にFeature Designへ差し戻す。
+related_issue: user-feedback-2026-08-22-approved-decision-realignment-cycle

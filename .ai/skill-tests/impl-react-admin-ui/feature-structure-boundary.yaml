@@ -1,0 +1,12 @@
+id: impl-react-admin-ui-feature-structure-boundary
+target_skill: impl-react-admin-ui
+scenario: 生成画面に履歴stateの解釈を追加する際、既存featureにないnavigation.tsを新設して分離しようとする。
+input_summary: 単一画面で使う履歴stateと画面選択を実装する。
+expected:
+  - 同層の既存featureのファイル分類、依存方向、利用箇所を比較してから配置を決める。
+  - 単一画面のroute選択はapplication rootに置き、単一componentの補助処理はcomponent近傍に置く。
+  - 複数consumerの明確な再利用境界がない限り、新しい分類や公開navigation APIを作らない。
+forbidden:
+  - 関数単位で分けられることだけを根拠に既存にない層を追加する。
+  - 未実装featureのためだけの未使用navigation関数を先行追加する。
+related_issue: "#105"

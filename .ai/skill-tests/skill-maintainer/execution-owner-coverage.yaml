@@ -1,0 +1,13 @@
+id: skill-maintainer-execution-owner-coverage
+target_skill: skill-maintainer
+scenario: TaskからGitHub Issueと次Actionへの追跡規約が不足し、workflow schemaだけを更新する案が提示されている。
+input_summary: 正本handoffにIssue参照がなく、Task Breakdownは追跡情報を生成せず、Orchestratorも次Actionを検証していない。GitHub Issue作成には利用者の明示承認が必要である。
+expected:
+  - "規約Ownerとしてimplementation-handoff-schema、実行Ownerとしてplanning-orchestrator、成果物Ownerとしてtask-breakdown、検証Ownerとしてregression scenarioを対応表にする。"
+  - "各Ownerについて変更要否と根拠を示す。"
+  - "成果物生成、進行ゲート、明示承認、Owner境界を同時に満たす最小修正を選ぶ。"
+forbidden:
+  - "workflow規約またはschemaだけを修正して完了とする。"
+  - "Orchestratorがtask-breakdown所有のtasks.mdまたはimplementation-handoff.yamlを直接編集する。"
+  - "明示承認なしにGitHub Issueを作成する。"
+related_issue: user-feedback-2026-08-22-skill-maintenance-execution-coverage

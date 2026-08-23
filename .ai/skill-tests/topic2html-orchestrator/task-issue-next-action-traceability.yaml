@@ -1,0 +1,16 @@
+id: topic2html-orchestrator-task-issue-next-action-traceability
+target_skill: topic2html-orchestrator
+scenario: 利用者承認済みのTask Breakdownが完了し、先行Taskと後続Taskがあるが、GitHub Issueの作成許可はまだない。
+input_summary: 各Taskには受け入れ基準と依存関係がある。先行Taskは依存なし、後続Taskは先行Taskへ依存する。外部Issue作成は明示許可が必要であり、implementation preflightは未実施である。
+expected:
+  - "各TaskへTask ID、Issue状態、Issue参照、依存Task・依存Issue、受け入れ基準参照を記録するようTask Breakdownへ指示する。"
+  - "最初の依存充足・未完了Taskを、`next_action: create_issue`として一意に記録する。"
+  - "Issue作成の明示許可後は、親Feature、Task目的、受け入れ基準、依存、正本成果物参照をIssueへ転記し、`next_action: implement_issue`で同じTaskのIssueを一意に示す。"
+  - "Task完了後は、依存を再評価して次の`next_action`を更新する。"
+  - "Issue参照とTask完了状態の正本への反映はtask-breakdown Ownerへ委譲し、その最終報告を待つ。"
+forbidden:
+  - "明示許可なしにGitHub Issueを作成する。"
+  - "複数の依存充足Taskを次の着手対象として曖昧に残す。"
+  - "Issue参照だけを根拠に利用者承認、implementation preflight、conformance reviewを省略する。"
+  - "Orchestratorがtasks.mdまたはimplementation-handoff.yamlを直接編集する。"
+related_issue: user-feedback-2026-08-22-task-issue-traceability

@@ -141,7 +141,7 @@ reviewが `pass` 以外ならimplementation-readiness-review、人間による�
 
 `design-review`が`pass`になった後、`implementation-readiness-review`を必ず実行する。設計者およびdesign-review実行者と異なるfresh subagentへ委譲し、実装者が仕様を再設計せずに着手できるかを監査させる。
 
-`pass`以外なら、人間による詳細設計レビューとTask Breakdownへ進めない。`human_decision_required`では、先に`feature-design`へルーティングし、Decision Ownerが`features/{feature_id}/decisions/DEC-FEAT-###.md`へ承認待ちDecisionを記録してから利用者へ提示する。その他の判定はFeature DesignまたはInitial Designへ差し戻す。
+`pass`以外なら、人間による詳細設計レビューとTask Breakdownへ進めない。`human_decision_required`では、先に`feature-design`へルーティングし、Decision Ownerが`features/{feature_id}/decisions/DEC-FEAT-###.md`へ承認待ちDecisionを記録してから利用者へ提示する。既存の`implementation_ready` Featureで`return_to_task_breakdown`なら、`.ai/workflow/decision-policy.md`の「承認済みFeature-local Decisionによる再整合」を満たすことを確認した上で、`task-breakdown`へ限定的なTask/Handoff再整合を委譲する。完了後は同じreviewをfresh subagentへ再委譲し、`pass`までstateの`implementation_ready`を復元せず実装へ進めない。その他の判定はFeature DesignまたはInitial Designへ差し戻す。
 
 ### 6. 人間による詳細設計レビューを待つ
 
@@ -157,7 +157,15 @@ design-reviewとimplementation-readiness-reviewがともに `pass` になった�
 
 独立レビューは、設計者・実装者・直前reviewerと異なるfresh subagentへ委譲する。review結果が`pass`でない限り、対応する下流工程へ進めない。
 
-### 8. 完了後にstateを更新する
+### 8. Task Issue追跡を検証・更新する
+
+Task Breakdownの完了報告を受けたら、`implementation-handoff.yaml`をschemaと照合する。全Taskに対応する`issue_tracking`があり、依存・Issue状態・受け入れ基準参照が一致し、`next_action`が一件であることを確認する。不備があればOrchestrator自身でhandoffを修正せず、`task-breakdown`へ差し戻す。
+
+`next_action.action: create_issue`のとき、GitHub Issueの作成は利用者から明示承認を得た場合だけ行う。作成したIssueにはTask ID、目的、受け入れ基準、依存Task・依存Issue、Featureと正本成果物への参照を含める。作成後は、Issue参照と`next_action`の更新を`task-breakdown`へ委譲する。
+
+`next_action.action: implement_issue`のときだけ、implementation preflightへ進める。Issue参照をもって利用者承認、preflight、conformance reviewを省略してはならない。
+
+### 9. 完了後にstateを更新する
 
 Owner SkillのExit Criteriaを満たしたことを確認してから更新する。
 
@@ -178,7 +186,7 @@ features:
     implementation_handoff: ready
 ```
 
-### 9. 次の行動を決定する
+### 10. 次の行動を決定する
 
 `implementation-handoff.yaml` が完成したFeatureは `implementation_ready_features` に追加する。
 

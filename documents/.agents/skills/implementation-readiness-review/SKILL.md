@@ -23,6 +23,7 @@ description: Independently audit one feature's detailed design from an implement
 - `features/{feature_id}/requirements.md`
 - `features/{feature_id}/design.md`、`design/**`、`decisions/**`
 - `features/{feature_id}/design-review.md`
+- 既存の`implementation_ready` Featureでは`features/{feature_id}/tasks.md`、`implementation-handoff.yaml`
 - `requirements/**`、`planning/**`、`design/**`
 - `.ai/workflow/decision-policy.md`、`.ai/workflow/state.yaml`
 
@@ -54,13 +55,19 @@ description: Independently audit one feature's detailed design from an implement
 
 「実装時に決める」「後で具体化する」などを検索し、挙動・永続化・wire・設定・運用・安全性の契約に関わるなら不合格とする。file path、symbol、局所的なコード構造だけは実装へ委譲してよい。
 
-### 4. 判定を記録する
+### 4. 承認済みDecisionとのTask/Handoff整合を確認する
+
+既存の`implementation_ready` Featureでは、承認済みFeature-local L3/L4 DecisionとFeature Designに対し、`tasks.md`と`implementation-handoff.yaml`の義務、受け入れ基準、依存、Issue追跡が矛盾しないことを確認する。
+
+設計契約は完全で、差分がこの追跡成果物だけに限られ、かつDecision本文に利用者の明示承認が記録されている場合だけ、総合判定を`return_to_task_breakdown`としてよい。この判定では、根拠Decision、許可する整合更新、再監査が必要なことを記録する。未承認L3/L4 Decision、契約欠落、またはTask/Handoff更新で新しい判断が必要な場合は、この判定を使わず既存の差し戻しまたは`human_decision_required`とする。
+
+### 5. 判定を記録する
 
 `implementation-readiness-review.md`へ、監査対象、実装者が依存する契約、項目別結果、欠落、差し戻し先、総合判定、次ゲートを記録する。
 
 `human_decision_required`の場合は、必要なDecisionの論点、選択肢に必要な前提、推奨案の評価基準、承認後にFeature Designが補完する契約を明記する。このSkill自身はDecisionを作成しない。DecisionのOwnerである`feature-design`が`features/{feature_id}/decisions/DEC-FEAT-###.md`を作成してから、利用者へ提示する。
 
-総合判定は`pass`、`return_to_feature_design`、`return_to_initial_design`、`human_decision_required`のいずれかとする。
+総合判定は`pass`、`return_to_feature_design`、`return_to_initial_design`、`return_to_task_breakdown`、`human_decision_required`のいずれかとする。
 
 ## Gate
 
@@ -78,4 +85,5 @@ description: Independently audit one feature's detailed design from an implement
 - `pass`: 利用者による詳細設計レビュー。
 - `return_to_feature_design`: Feature Designへ差し戻す。
 - `return_to_initial_design`: Initial Designへ差し戻す。
+- `return_to_task_breakdown`: 承認済みDecisionに限るTask/Handoff再整合を`task-breakdown`へ委譲し、その後このreviewを再実行する。
 - `human_decision_required`: `feature-design`へ戻し、承認待ちDecisionを`features/{feature_id}/decisions/DEC-FEAT-###.md`に記録してから利用者Decisionへ進む。

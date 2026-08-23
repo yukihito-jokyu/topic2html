@@ -8,21 +8,22 @@ features:
   FEAT-001:
     design: completed
     design_review: completed
-    implementation_readiness_review: completed
-    implementation_readiness_review_result: "2026-08-15: CSRF ciphertext/hash、002 migration、legacy session失効、HTTP副作用、設定・検証契約を独立監査しpass"
+    implementation_readiness_review: pending
+    implementation_readiness_review_result: "2026-08-22: 更新後詳細設計に対するfreshな実装準備レビューを再実施中"
     human_design_review: approved
-    human_design_review_approval: "2026-08-15: 利用者がDEC-FEAT-004を含む更新後の詳細設計を明示承認"
+    human_design_review_approval: "2026-08-22: 利用者がDEC-ARCH-008に整合した更新後の詳細設計を明示承認"
     task_breakdown: completed
+    task_breakdown_approval: "2026-08-22: 利用者承認済み詳細設計に基づき、DEC-ARCH-008に整合したTASK-001-01〜07とhandoffを更新"
     implementation_handoff: ready
   FEAT-002:
     design: completed
     design_review: completed
     implementation_readiness_review: completed
-    implementation_readiness_review_result: "2026-08-16: HTTP・DB・画面・Codex app-server adapter・設定・検証契約を独立監査しpass"
+    implementation_readiness_review_result: "2026-08-23: 承認済みDEC-FEAT-010のbroker限定egress proxyにより設計・Task/Handoff・既存#105を再整合し、freshな実装準備レビューがpass。"
     human_design_review: approved
-    human_design_review_approval: "2026-08-16: 利用者がHTTP契約図の修正を含む詳細設計を明示承認"
+    human_design_review_approval: "2026-08-22: 利用者がDEC-ARCH-008、最小監査、DEC-FEAT-007/008および単一linux/arm64へ置換するDEC-FEAT-009に整合した更新後詳細設計を明示承認"
     task_breakdown: completed
-    task_breakdown_approval: "2026-08-16: 利用者がmigration・Codex app-server基盤を分離し、POST/GETを各1 Taskとする改訂Task分割を明示承認"
+    task_breakdown_approval: "2026-08-23: 利用者がDEC-FEAT-010選択肢Aを明示承認。TASK-002-09を既存#105へ同期し、TASK-002-08の依存とhandoffを再整合。"
     implementation_handoff: ready
 implementation_ready_features:
   - FEAT-001

@@ -1,5 +1,13 @@
 # Skill Test Change Log
 
+## 2026-08-22
+
+- 対象: workflow decision policy / task-breakdown / implementation-readiness-review / planning-orchestrator
+- 症状: 実装準備済みFeatureの設計契約を、利用者が承認済みのFeature-local L3/L4 Decisionが更新すると、readiness reviewは旧Task/Handoffとの差異でPlanningへ差し戻す一方、task-breakdownはreadiness passを前提として更新できず循環した。
+- 根本原因: 承認済みDecisionによる既存Task/Handoffの追従更新、実行Ownerへのルーティング、更新後の独立再監査が規約とSkill間で接続されていなかった。
+- 修正: Decision本文の明示承認、未承認L3/L4なし、契約欠落なしを全て満たす場合だけ、readiness reviewの`return_to_task_breakdown`、Task/Handoff限定再整合、fresh reviewerによる再監査を許可した。新しいDecisionやAssumptionは許可しない。
+- Regression Scenario: `task-breakdown/approved-decision-realignment.yaml`、`implementation-readiness-review/approved-decision-task-handoff-drift.yaml`、`planning-orchestrator/approved-decision-realignment-routing.yaml`
+
 ## 2026-08-16
 
 - 対象: task-breakdown

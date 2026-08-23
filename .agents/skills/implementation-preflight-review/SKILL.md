@@ -25,7 +25,9 @@ issueが存在しない場合はTaskを一次根拠にし、その旨を報告�
 2. issueまたはTaskの目的・受け入れ基準を、要件、承認済み設計、Decision、handoffへ対応付ける。
 3. 現行コードと設定を読み、依存Task、既存contract、対象外範囲、利用すべき`impl-*` Skillを確認する。
 4. 未承認の業務・公開・security・architecture判断、未解決Decision、仕様矛盾、実装順序の欠落を探す。
-5. `pass`、`return_to_planning`、`human_decision_required`のいずれかを根拠とともに報告する。成果物を編集しない。
+5. `pass`、`return_to_implementation`、`return_to_planning`、`human_decision_required`のいずれかを根拠とともに報告する。成果物を編集しない。
+
+`return_to_implementation`は、承認済みの設計・handoffに不足がなく、依存Taskまたは同一ブランチで実装すべき既存契約だけが未充足の場合に使う。欠落した契約のOwner Taskと必要な`impl-*` Skillを特定し、Planningへ差し戻さない。
 
 ## Gate
 
@@ -35,6 +37,8 @@ issueが存在しない場合はTaskを一次根拠にし、その旨を報告�
 - issue / Taskの受け入れ基準を根拠資料へ対応付けられない。
 - 実装で新しい業務、公開contract、security posture、architectureを決める必要がある。
 - 必須の依存Task、設定、migration、test strategyが欠ける。
+
+ただし、欠けているものが承認済み仕様の既存依存Taskの実装または検証だけであれば`return_to_implementation`とし、設計・Decisionの差し戻しを意味する`return_to_planning`にしない。
 
 ## Independence
 

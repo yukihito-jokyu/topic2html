@@ -135,6 +135,17 @@ python .agents/skills/skill-maintainer/scripts/validate_skillset.py
 
 最も上流かつ最小の正規ルールを直す。
 
+実行手順またはhandoffの欠落を扱う場合は、修正前に次の対応表を作る。規約だけ、または単一Skillだけを修正対象にしてはならない。
+
+| 確認項目 | 確認する内容 |
+|---|---|
+| 規約Owner | 共通の判断規則を持つworkflow policy / schema |
+| 実行Owner | その規則を実行時に強制するorchestratorまたはSkill |
+| 成果物Owner | 必要な記録を生成・更新するSkill |
+| 検証Owner | 欠落を検出するreviewまたはregression scenario |
+
+各項目について「変更する」「変更不要」と根拠を明記する。成果物の記録だけでは次工程が強制されない場合は、実行Ownerの変更を必須にする。実行Ownerだけでは値を正本成果物へ残せない場合は、成果物Ownerの変更を必須にする。
+
 - 共通問題 -> workflow policy
 - 1 Skill固有 -> そのSKILL.md
 - Generated Skillだけ -> そのGenerated Skillまたはbuilder
@@ -184,6 +195,8 @@ Skillの発火条件・descriptionを変更した場合は、`trigger-eval-templ
 
 を確認する。
 
+上記の対応表を作成した変更では、少なくとも「規約は存在するが実行Ownerが強制しない」再発ケースを追加する。
+
 ### 8. Final Structural Validation
 
 修正後に再度 `validate_skillset.py` を実行し、構造上のregressionがないことを確認する。
@@ -224,6 +237,7 @@ Skill MaintainerはSkill改善のためにProjectのProduct Decisionを変更し
 - 修正対象が正規のOwner/Policyに限定されている
 - 最小差分で修正されている
 - Regression Scenarioが追加されている
+- 実行手順またはhandoffを変更した場合、規約Owner・実行Owner・成果物Owner・検証Ownerの対応表が確認され、それぞれの変更要否に根拠がある
 - 元の問題が改善し、重要なDecision Escalationを壊していない
 
 ## Next

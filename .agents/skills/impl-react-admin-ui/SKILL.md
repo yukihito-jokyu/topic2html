@@ -46,6 +46,8 @@ Node.js/TypeScript、React、Viteでビルドする管理画面を、承認済�
 
 - 既存frontend構成があれば、それに従う。親READMEに示された`frontend/`のNode設定を尊重する。
 - UI固有の表示・状態・styleは近接する画面またはcomponentの責務に置き、Server限定設定やSecretをfrontendへ置かない。
+- 新しいファイルまたはディレクトリを分ける前に、同層の既存featureについて、ファイル分類、依存方向、利用箇所を比較する。既存にない分類は、複数consumerで再利用する明確な境界がある場合だけ導入する。
+- 単一画面の履歴状態・route選択などアプリ組み立ての責務はapplication rootへ置く。単一componentだけが使う補助処理は、そのcomponentへ近接配置する。未実装featureのためだけのnavigation層や公開関数は追加しない。
 - browser storage、URL、telemetry、fixtureには認可token、Cookie値、許可メール、Secretを保存しない。
 - 生成HTMLを実行・表示するUIはFEAT-005の承認済み隔離設計が整うまで追加しない。
 
@@ -65,7 +67,7 @@ Node.js/TypeScript、React、Viteでビルドする管理画面を、承認済�
 ## Procedure
 
 1. handoff、画面仕様、HTTP operation、利用者操作列を読み、対象状態と操作を列挙する。
-2. 既存frontendの構成とtest規約を確認する。初期骨格だけなら未承認のデザインシステムやlibraryを導入しない。
+2. 既存frontendの構成とtest規約を確認する。分割時は同層の既存featureと比較し、各ファイルのconsumer、依存方向、公開境界を明記してから配置する。初期骨格だけなら未承認のデザインシステムやlibraryを導入しない。
 3. 成功・失敗・未認証・基盤障害を含む画面状態と操作を実装する。
 4. 非同期操作の途中状態、keyboard、focus、読み上げ、狭い表示域を確認する。
 5. 秘密情報がDOM、URL、console、fixture、browser storageへ出ないことを確認する。

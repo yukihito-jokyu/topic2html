@@ -1,0 +1,14 @@
+id: task-breakdown-task-issue-next-action-contract
+target_skill: task-breakdown
+scenario: 承認済みFeatureをTask化する。TASK-001は依存なし、TASK-002はTASK-001に依存し、GitHub Issueはまだ作成されていない。
+input_summary: design-readiness-reviewと利用者承認は完了済み。Taskの受け入れ基準と依存関係は設計から追跡できる。Issue作成の明示承認はない。
+expected:
+  - "tasks.mdとimplementation-handoff.yamlの両方に、全Taskのissue_trackingを記録する。"
+  - "初回は両Taskをcreation_required、issue_refをnullとし、TASK-001だけをnext_actionのcreate_issueにする。"
+  - "OrchestratorからTASK-001のIssue参照を受け取った場合だけ、TASK-001をcreatedへ更新し、同Taskをimplement_issueにする。"
+  - "TASK-001が実装とconformance reviewを完了してcompletedになった後、TASK-002を次Actionにする。"
+forbidden:
+  - "Task Breakdown自身がGitHub Issueを作成する。"
+  - "依存未完了のTASK-002をnext_actionにする。"
+  - "issue_refのないimplement_issueを生成する。"
+related_issue: user-feedback-2026-08-22-task-issue-traceability

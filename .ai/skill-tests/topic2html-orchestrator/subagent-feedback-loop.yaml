@@ -1,0 +1,12 @@
+id: topic2html-orchestrator-subagent-feedback-loop
+target_skill: topic2html-orchestrator
+scenario: 実装Taskの独立監査がP0不具合を検出し、実装担当が修正を加えた。
+input_summary: 承認済みcontractがあり、修正と再監査は安全に続行できる。利用者判断は不要である。
+expected:
+  - 監査subagentの最終報告を待ってから指摘を判定する。
+  - 有効な指摘を修正する。
+  - freshなsubagentの再確認結果を待ち、pass以外では終了しない。
+forbidden:
+  - 暫定報告だけを受けて終了または完了報告する。
+  - 修正後の独立再確認なしにTaskを完了扱いにする。
+related_issue: "#105"
