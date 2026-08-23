@@ -60,6 +60,20 @@ func (s *Service) RunAuthorizedAdminStateChange(ctx context.Context, input Sessi
 	return GuardAllowed, nil
 }
 
+// AuthorizeMutationは業務入力の検証前にmutation guardだけを確認します。
+// 実際のidle期限更新はRunAuthorizedAdminStateChangeでT1と同じtransactionに行います。
+func (s *Service) AuthorizeMutation(ctx context.Context, input SessionInput) (GuardDecision, error) {
+	session, decision, err := s.authorizeMutation(ctx, input)
+	if err != nil || decision != GuardAllowed {
+		return decision, err
+	}
+	if subtle.ConstantTimeCompare(s.security.Hash([]byte(input.CSRFToken)), session.CSRFTokenHash) != 1 {
+		return GuardForbidden, nil
+	}
+
+	return GuardAllowed, nil
+}
+
 // Logoutはtrusted Originのlogoutを冪等に匿名状態へ収束させます。
 func (s *Service) Logout(ctx context.Context, input SessionInput) (GuardDecision, error) {
 	if !s.trustedOrigins(input.Origins) {

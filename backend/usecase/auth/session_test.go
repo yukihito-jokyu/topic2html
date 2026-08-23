@@ -310,6 +310,87 @@ func TestAuthorizeReadUnavailable(t *testing.T) {
 	}
 }
 
+func TestAuthorizeMutation(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		input     SessionInput
+		configure func(*sessionTestStore, *oauthTestSecurity, time.Time)
+		want      GuardDecision
+		wantError bool
+	}{
+		{
+			name: "allowed",
+			input: SessionInput{
+				SessionReference: "session",
+				Origins:          []string{"https://admin.example.test"},
+				CSRFToken:        "csrf",
+			},
+			configure: func(store *sessionTestStore, security *oauthTestSecurity, now time.Time) {
+				store.session = validSessionForTest(now, security)
+				store.found = true
+			},
+			want: GuardAllowed,
+		},
+		{
+			name: "origin rejected",
+			input: SessionInput{
+				Origins: []string{"https://evil.example.test"},
+			},
+			want: GuardForbidden,
+		},
+		{
+			name: "anonymous",
+			input: SessionInput{
+				Origins: []string{"https://admin.example.test"},
+			},
+			want: GuardUnauthenticated,
+		},
+		{
+			name: "session lookup failure",
+			input: SessionInput{
+				SessionReference: "session",
+				Origins:          []string{"https://admin.example.test"},
+				CSRFToken:        "csrf",
+			},
+			configure: func(store *sessionTestStore, _ *oauthTestSecurity, _ time.Time) {
+				store.findErr = errors.New("database")
+			},
+			want:      GuardUnauthenticated,
+			wantError: true,
+		},
+		{
+			name: "csrf rejected",
+			input: SessionInput{
+				SessionReference: "session",
+				Origins:          []string{"https://admin.example.test"},
+				CSRFToken:        "wrong",
+			},
+			configure: func(store *sessionTestStore, security *oauthTestSecurity, now time.Time) {
+				store.session = validSessionForTest(now, security)
+				store.found = true
+			},
+			want: GuardForbidden,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &sessionTestStore{}
+			security := &oauthTestSecurity{}
+			service, now := newSessionService(store, security)
+			if tt.configure != nil {
+				tt.configure(store, security, now)
+			}
+
+			decision, err := service.AuthorizeMutation(context.Background(), tt.input)
+			if decision != tt.want || (err != nil) != tt.wantError {
+				t.Fatalf("decision=%v err=%v", decision, err)
+			}
+			if tt.wantError && apperr.CodeOf(err) != apperr.CodeUnavailable {
+				t.Fatalf("error code=%v", apperr.CodeOf(err))
+			}
+		})
+	}
+}
+
 func TestLogoutRejectedAndRevokeFailure(t *testing.T) {
 	for _, tt := range []struct {
 		name      string

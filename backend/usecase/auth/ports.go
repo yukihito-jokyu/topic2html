@@ -102,6 +102,7 @@ type SessionInput struct {
 type AdminSessionService interface {
 	Bootstrap(context.Context, string) (SessionBootstrapOutput, error)
 	AuthorizeRead(context.Context, string) (GuardDecision, error)
+	AuthorizeMutation(context.Context, SessionInput) (GuardDecision, error)
 	Logout(context.Context, SessionInput) (GuardDecision, error)
 	RunAuthorizedAdminStateChange(context.Context, SessionInput, AdminStateChangeOperation) (GuardDecision, error)
 }
