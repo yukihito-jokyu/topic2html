@@ -555,6 +555,195 @@ func TestGenerationRequestSchemaRollbackAndConstraintsIntegration(t *testing.T) 
 	}
 }
 
+// TestCodexAuthenticationAuditSchemaIntegrationは004の前方適用、rollback、再実行と最小監査を実PostgreSQLで検証します。
+func TestCodexAuthenticationAuditSchemaIntegration(t *testing.T) {
+	if *integrationDatabaseURL == "" {
+		t.Skip("integration-database-url is not configured")
+	}
+	ctx := context.Background()
+	pool := newIntegrationPool(t, ctx)
+	for _, migration := range []struct {
+		version string
+		ddl     string
+	}{
+		{
+			version: AdminAuthSchemaMigration,
+			ddl:     adminAuthSchemaDDL,
+		},
+		{
+			version: AdminSessionCSRFCiphertextMigration,
+			ddl:     adminSessionCSRFCiphertextDDL,
+		},
+		{
+			version: GenerationRequestSchemaMigration,
+			ddl:     generationRequestSchemaDDL,
+		},
+	} {
+		if err := applyMigrationWithDDL(ctx, newPGXPool(pool), migration.version, migration.ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ApplyMigrations(ctx, pool); err != nil {
+		t.Fatalf("004 forward migration failed: %v", err)
+	}
+	assertCodexAuthenticationAuditSchema(t, ctx, pool)
+	if err := applyMigrationWithDDL(ctx, newPGXPool(pool), CodexAuthenticationAuditSchemaMigration, "SELECT 1 / 0;"); err != nil {
+		t.Fatalf("recorded 004 reran DDL: %v", err)
+	}
+
+	failingPool := newIntegrationPool(t, ctx)
+	for _, migration := range []struct {
+		version string
+		ddl     string
+	}{
+		{
+			version: AdminAuthSchemaMigration,
+			ddl:     adminAuthSchemaDDL,
+		},
+		{
+			version: AdminSessionCSRFCiphertextMigration,
+			ddl:     adminSessionCSRFCiphertextDDL,
+		},
+		{
+			version: GenerationRequestSchemaMigration,
+			ddl:     generationRequestSchemaDDL,
+		},
+	} {
+		if err := applyMigrationWithDDL(ctx, newPGXPool(failingPool), migration.version, migration.ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := applyMigrationWithDDL(ctx, newPGXPool(failingPool), CodexAuthenticationAuditSchemaMigration, codexAuthenticationAuditSchemaDDL+"\nSELECT 1 / 0;"); err == nil {
+		t.Fatal("failing 004 migration succeeded")
+	}
+	for _, relation := range []string{
+		"codex_authentication_audit_events",
+		"codex_authentication_audit_events_occurred_idx",
+		"codex_authentication_audit_events_attempt_event_uq",
+	} {
+		var missing bool
+		if err := failingPool.QueryRow(ctx, `SELECT to_regclass($1) IS NULL`, relation).Scan(&missing); err != nil || !missing {
+			t.Fatalf("rollback left relation %q: missing=%t err=%v", relation, missing, err)
+		}
+	}
+	var migrationCount int
+	if err := failingPool.QueryRow(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, CodexAuthenticationAuditSchemaMigration).Scan(&migrationCount); err != nil || migrationCount != 0 {
+		t.Fatalf("rollback left 004 migration: count=%d err=%v", migrationCount, err)
+	}
+	if err := ApplyMigrations(ctx, failingPool); err != nil {
+		t.Fatalf("004 retry failed: %v", err)
+	}
+	assertCodexAuthenticationAuditSchema(t, ctx, failingPool)
+
+	store := NewStore(pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	attemptID := integrationID(400)
+	classification := "device_authorization_failed"
+	event := auth.AuthenticationAuditEvent{
+		ID:                      integrationID(401),
+		AuthenticationAttemptID: &attemptID,
+		EventCode:               auth.AuthenticationAuditEventFailed,
+		SafeClassification:      &classification,
+		OccurredAt:              now,
+	}
+	if stored, err := store.RecordCodexAuthenticationAuditEvent(ctx, event); err != nil || !stored {
+		t.Fatalf("first audit event: stored=%t err=%v", stored, err)
+	}
+	replayed := event
+	replayed.ID = integrationID(402)
+	if stored, err := store.RecordCodexAuthenticationAuditEvent(ctx, replayed); err != nil || stored {
+		t.Fatalf("replayed audit event: stored=%t err=%v", stored, err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM codex_authentication_audit_events WHERE authentication_attempt_id = $1 AND event_code = $2`, attemptID, event.EventCode).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("idempotent event count=%d err=%v", count, err)
+	}
+}
+
+func assertCodexAuthenticationAuditSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	for _, relation := range []string{
+		"codex_authentication_audit_events",
+		"codex_authentication_audit_events_occurred_idx",
+		"codex_authentication_audit_events_attempt_event_uq",
+	} {
+		var exists bool
+		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, relation).Scan(&exists); err != nil || !exists {
+			t.Fatalf("relation %q exists=%t err=%v", relation, exists, err)
+		}
+	}
+	var columns []string
+	rows, err := pool.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'codex_authentication_audit_events' ORDER BY ordinal_position`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			t.Fatal(err)
+		}
+		columns = append(columns, column)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"id", "authentication_attempt_id", "event_code", "safe_classification", "occurred_at"}
+	if fmt.Sprint(columns) != fmt.Sprint(want) {
+		t.Fatalf("audit columns=%v, want %v", columns, want)
+	}
+	var migrationCount int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, CodexAuthenticationAuditSchemaMigration).Scan(&migrationCount); err != nil || migrationCount != 1 {
+		t.Fatalf("004 migration count=%d err=%v", migrationCount, err)
+	}
+}
+
+func TestGenerationRequestOnlyT4Integration(t *testing.T) {
+	if *integrationDatabaseURL == "" {
+		t.Skip("integration-database-url is not configured")
+	}
+	ctx := context.Background()
+	pool := newIntegrationPool(t, ctx)
+	if err := ApplyMigrations(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	store := NewStore(pool)
+	for _, testCase := range []struct {
+		name     string
+		sequence int
+		attempts int16
+	}{
+		{
+			name:     "shutdown before the first admission",
+			sequence: 720,
+			attempts: 0,
+		},
+		{
+			name:     "shutdown after intermediate attempts",
+			sequence: 730,
+			attempts: 3,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := integrationGenerationRequest(now, testCase.sequence)
+			insertRunningIntegrationRequest(t, ctx, pool, request)
+			for number := int16(1); number <= testCase.attempts; number++ {
+				if err := store.RecordFailedGenerationAttempt(ctx, integrationGenerationFailedAttempt(now, request.ID, number, testCase.sequence+int(number))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.CompleteGenerationRejected(ctx, request.ID, now); err != nil {
+				t.Fatal(err)
+			}
+			record, found, err := store.FindGenerationRequest(ctx, request.ID)
+			if err != nil || !found || record.Request.State != generation.StateCompletedFailed || len(record.Attempts) != int(testCase.attempts) || record.Candidate != nil || record.Request.FinalFailureCode == nil || *record.Request.FinalFailureCode != generation.FailureGenerationUnavailable {
+				t.Fatalf("record=%+v found=%t err=%v", record, found, err)
+			}
+		})
+	}
+}
+
 func TestGenerationT1SessionRollbackIntegration(t *testing.T) {
 	if *integrationDatabaseURL == "" {
 		t.Skip("integration-database-url is not configured")
@@ -658,6 +847,11 @@ func TestGenerationTransactionRollbackIntegration(t *testing.T) {
 	if _, err := pool.Exec(ctx, `CREATE FUNCTION reject_generation_request_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'reject'; END; $$; CREATE TRIGGER reject_generation_request_update BEFORE UPDATE ON generation_requests FOR EACH ROW EXECUTE FUNCTION reject_generation_request_update();`); err != nil {
 		t.Fatal(err)
 	}
+	rejectedRequest := integrationGenerationRequest(now, 310)
+	insertRunningIntegrationRequest(t, ctx, pool, rejectedRequest)
+	if err := store.CompleteGenerationRejected(ctx, rejectedRequest.ID, now); err == nil {
+		t.Fatal("request-only T4 failure succeeded")
+	}
 	if err := store.CompleteGenerationFailed(ctx, integrationGenerationFailedAttempt(now, failedRequest.ID, 4, 309), now); err == nil {
 		t.Fatal("T4 failure succeeded")
 	}
@@ -677,6 +871,12 @@ func TestGenerationTransactionRollbackIntegration(t *testing.T) {
 			name:       "completion failure keeps previous attempts",
 			requestID:  failedRequest.ID,
 			attempts:   3,
+			candidates: 0,
+		},
+		{
+			name:       "request-only completion failure keeps the request running without attempts",
+			requestID:  rejectedRequest.ID,
+			attempts:   0,
 			candidates: 0,
 		},
 	} {

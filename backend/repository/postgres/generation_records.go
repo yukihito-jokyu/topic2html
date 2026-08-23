@@ -81,6 +81,49 @@ func (s *Store) CompleteGenerationFailed(ctx context.Context, attempt generation
 	})
 }
 
+// CompleteGenerationInterruptedはadmit済みshutdown中断をattempt付きT4として確定します。
+func (s *Store) CompleteGenerationInterrupted(ctx context.Context, attempt generation.Attempt, completedAt time.Time) error {
+	if err := attempt.Validate(); err != nil || attempt.Outcome != generation.OutcomeFailed || attempt.Number > 4 || attempt.FailureCode == nil || *attempt.FailureCode != generation.FailureGenerationUnavailable || !generation.ValidFailure(attempt.FailureCode, attempt.FailureSummary) || completedAt.IsZero() {
+		return errors.New("invalid interrupted generation completion")
+	}
+
+	return s.withTransaction(ctx, func(transaction tx) error {
+		if err := insertNextAttempt(ctx, transaction, attempt); err != nil {
+			return err
+		}
+		tag, err := transaction.Exec(ctx, `UPDATE generation_requests SET state = $1, completed_at = $2, final_failure_code = $3, final_failure_summary = $4 WHERE id = $5 AND state = $6`, generation.StateCompletedFailed, completedAt, *attempt.FailureCode, *attempt.FailureSummary, attempt.RequestID, generation.StateRunning)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("running generation request was not found")
+		}
+
+		return nil
+	})
+}
+
+// CompleteGenerationRejectedはrequest-only T4でattemptを追加せずrunning requestを安全な生成不能として失敗終端にします。
+func (s *Store) CompleteGenerationRejected(ctx context.Context, requestID string, completedAt time.Time) error {
+	if requestID == "" || completedAt.IsZero() {
+		return errors.New("invalid request-only failed generation completion")
+	}
+	failureCode := generation.FailureGenerationUnavailable
+	failureSummary := "生成サービスに接続できませんでした。"
+
+	return s.withTransaction(ctx, func(transaction tx) error {
+		tag, err := transaction.Exec(ctx, `UPDATE generation_requests SET state = $1, completed_at = $2, final_failure_code = $3, final_failure_summary = $4 WHERE id = $5 AND state = $6`, generation.StateCompletedFailed, completedAt, failureCode, failureSummary, requestID, generation.StateRunning)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("running generation request was not found")
+		}
+
+		return nil
+	})
+}
+
 // FindGenerationRequestは候補本文を含めずにrequest、attempt、candidate metadataをread-onlyで取得します。
 func (s *Store) FindGenerationRequest(ctx context.Context, id string) (generation.Record, bool, error) {
 	var record generation.Record

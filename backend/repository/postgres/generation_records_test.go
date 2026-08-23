@@ -215,6 +215,12 @@ func TestGenerationStoreWrites(t *testing.T) {
 				return generationStore(&fakeTx{}, nil).CompleteGenerationFailed(ctx, failedAttempt(now, 4), now)
 			},
 		},
+		{
+			name: "request-only T4 completes without an attempt",
+			call: func() error {
+				return generationStore(&fakeTx{}, nil).CompleteGenerationRejected(ctx, request.ID, now)
+			},
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if err := testCase.call(); (err != nil) != testCase.wantError {
@@ -270,6 +276,28 @@ func TestGenerationStoreWriteFailures(t *testing.T) {
 				return generationStore(&fakeTx{
 					tag: fakeTag(0),
 				}, nil).CompleteGenerationFailed(ctx, failedAttempt(now, 4), now)
+			},
+		},
+		{
+			name: "request-only T4 rejects an absent request ID",
+			call: func() error {
+				return generationStore(&fakeTx{}, nil).CompleteGenerationRejected(ctx, "", now)
+			},
+		},
+		{
+			name: "request-only T4 rejects an absent running request",
+			call: func() error {
+				return generationStore(&fakeTx{
+					tag: fakeTag(0),
+				}, nil).CompleteGenerationRejected(ctx, failedAttempt(now, 1).RequestID, now)
+			},
+		},
+		{
+			name: "request-only T4 request update failure",
+			call: func() error {
+				return generationStore(&fakeTx{
+					exec: []error{boom},
+				}, nil).CompleteGenerationRejected(ctx, failedAttempt(now, 1).RequestID, now)
 			},
 		},
 	}
@@ -365,6 +393,92 @@ func TestGenerationStoreWriteFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompleteGenerationInterrupted(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
+	interrupted := failedAttempt(now, 1)
+	code := generation.FailureGenerationUnavailable
+	summary := "生成サービスに接続できませんでした。"
+	interrupted.FailureCode = &code
+	interrupted.FailureSummary = &summary
+	boom := errors.New("boom")
+
+	for _, testCase := range []struct {
+		name      string
+		store     *Store
+		attempt   generation.Attempt
+		completed time.Time
+		wantError bool
+	}{
+		{
+			name:      "records an interrupted first attempt and completes the request",
+			store:     generationStore(&fakeTx{}, nil),
+			attempt:   interrupted,
+			completed: now,
+		},
+		{
+			name:      "allows an interrupted fourth attempt",
+			store:     generationStore(&fakeTx{}, nil),
+			attempt:   interruptedAttempt(interrupted, 4),
+			completed: now,
+		},
+		{
+			name:      "rejects a non unavailable failure code",
+			store:     generationStore(&fakeTx{}, nil),
+			attempt:   failedAttempt(now, 1),
+			completed: now,
+			wantError: true,
+		},
+		{
+			name:      "rejects an attempt after the fourth",
+			store:     generationStore(&fakeTx{}, nil),
+			attempt:   interruptedAttempt(interrupted, 5),
+			completed: now,
+			wantError: true,
+		},
+		{
+			name: "returns an attempt insertion failure",
+			store: generationStore(&fakeTx{
+				exec: []error{boom},
+			}, nil),
+			attempt:   interrupted,
+			completed: now,
+			wantError: true,
+		},
+		{
+			name: "returns a request update failure",
+			store: generationStore(&fakeTx{
+				exec: []error{nil, boom},
+			}, nil),
+			attempt:   interrupted,
+			completed: now,
+			wantError: true,
+		},
+		{
+			name: "returns an absent running request",
+			store: generationStore(&fakeTx{
+				tags: []pgconnTag{fakeTag(1), fakeTag(0)},
+			}, nil),
+			attempt:   interrupted,
+			completed: now,
+			wantError: true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := testCase.store.CompleteGenerationInterrupted(ctx, testCase.attempt, testCase.completed)
+			if (err != nil) != testCase.wantError {
+				t.Fatalf("error=%v, wantError=%t", err, testCase.wantError)
+			}
+		})
+	}
+}
+
+func interruptedAttempt(attempt generation.Attempt, number int16) generation.Attempt {
+	attempt.Number = number
+
+	return attempt
 }
 
 func TestFindGenerationRequest(t *testing.T) {
