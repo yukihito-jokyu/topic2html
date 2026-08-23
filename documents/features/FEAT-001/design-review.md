@@ -2,46 +2,44 @@
 
 ## 対象と独立性
 
-`features/FEAT-001/{requirements.md,design.md,design/**,decisions/**}`を、設計者および過去のレビュー・実装担当の結論に依存せず、正規要件、Initial Design、承認済みDecision、既存のmigration／保護record実装を反証的に照合した。今回の重点は、CSRF tokenのServer保護ciphertext、`002_admin_session_csrf_ciphertext`、ciphertextを持たないlegacy管理sessionの失効である。
+`features/FEAT-001/{requirements.md,design.md,design/**,decisions/**}`を対象に、既存のレビュー結論を根拠にせず、要件、承認済みDecision、Initial Designから独立に照合した。対象は、Googleメールによる管理者認可と、後続FEAT-002のCodex subscription認証control-planeに適用する共通session / read guard / mutation guardである。
 
 ## 正規ソース・Decision台帳
 
 | 優先度 | ソース | 状態 | 適用範囲・確定内容 |
 | --- | --- | --- | --- |
-| 1 | `requirements/requirements.md` REQ-026–027、`business-rules.md` BR-001、BR-015–016 | confirmed | 許可メール1件の利用者だけに管理操作を許可し、管理情報・資格情報・秘密値を閲覧者または失敗表示へ出さない。 |
-| 1 | `requirements/nonfunctional-requirements.md` NFR-001、NFR-003 | confirmed | 認証情報、session、管理操作・管理情報を生成HTMLへ渡さない。 |
-| 2 | `design/architecture.md`、`cross-cutting-concerns.md`、`DEC-ARCH-003.md` | 承認済み L3 | 信頼済みServerが認証・認可を所有し、GinはHTTP境界だけで使う。PostgreSQL migrationは版管理し、保護値をBrowser・ログ・fixtureへ出さない。 |
-| 2 | `features/FEAT-001/decisions/DEC-FEAT-001.md` | 承認済み L3 | Server側永続session、同期CSRF token、状態変更時の厳格なOrigin照合を採用する。 |
-| 2 | `features/FEAT-001/decisions/DEC-FEAT-002.md`、`DEC-FEAT-003.md` | 承認済み L3 | 単一trusted originとServer限定Secret、`backend/`独立Go moduleを採用する。 |
-| 2 | `features/FEAT-001/decisions/DEC-FEAT-004.md` | 承認済み L3（2026-08-15） | `002_admin_session_csrf_ciphertext`で復元用ciphertextを追加し、ciphertextを持たない未失効legacy sessionを同一transactionで失効する。既存利用者には再ログインを求める。 |
-| 3 | `features/FEAT-001/design.md`、`design/**` | 詳細設計 | 上記の確定事項をHTTP、DB、operation、画面、設定、検証へ具体化する。 |
+| 1 | `requirements/requirements.md` REQ-026、REQ-027、REQ-031、REQ-032 | confirmed | 許可メールの管理者だけが管理操作とcontrol-plane操作を行える。外部device authorizationは開始した管理者本人が自身の利用資格のあるChatGPT/Codex accountで完了し、topic2htmlは外部accountを本人照合・対応付けしない。 |
+| 1 | `requirements/business-rules.md` BR-001、BR-018〜BR-020、`constraints.md` CON-005〜CON-007、`nonfunctional-requirements.md` NFR-011、NFR-013 | confirmed | control-planeのアプリ内認可は既存の許可メールだけで行う。Google credential/sessionの転用、credential・認可code等の露出、外部account識別子の収集・保存・照合を禁じる。 |
+| 2 | `design/decisions/DEC-ARCH-003.md` | 承認済み L3 | Ginをhandlerに限定し、FrontendとBackend、Clean Architecture、Google OIDC検証、秘密値非露出を確定する。 |
+| 2 | `design/decisions/DEC-ARCH-005.md` | 承認済み L4 | 許可済み管理者がcontrol-planeを操作できる。brokerだけがcredentialを保持し、固定Google `sub` allowlist・運用者role・Google/Codex identity対応付けを設けない。 |
+| 2 | `design/decisions/DEC-ARCH-006.md` | 承認済み L3 | Backend/broker間はDocker内部TCP+mTLSとし、失敗時はfail-closedとする。FEAT-001はこのtransportを設計しない。 |
+| 2 | `design/decisions/DEC-ARCH-008.md` | 承認済み L3 | 外部ChatGPT/Codex account識別子を取得・保存・照合・対応付けしない。開始管理者本人によるdevice authorization完了は運用前提であり、topic2htmlの技術的本人照合ではない。 |
+| 2 | `design/decisions/DEC-ARCH-007.md` | 撤回 | `authorized_session_id`、`identity_link_verification`、90日保持を導入する旧問題定義は実装根拠にできない。 |
+| 3 | `design/{architecture.md,domain-boundaries.md,data-ownership.md}` | Initial Design | FEAT-001は管理者認可の入口統制、FEAT-002はbroker/control-planeとcredential境界を所有する。 |
 
 ## 契約根拠の追跡
 
-| 境界 | 設計上の契約 | 正規根拠 | 判定 | レビュー結果 |
+| 境界 | 詳細設計上の契約 | 正規根拠 | 判定 | レビュー結果 |
 | --- | --- | --- | --- | --- |
-| 本人確認・認可 | Server側で検証済みの`email_verified=true`メールを許可メール1件と完全一致で照合する。 | REQ-026–027、BR-001、DEC-ARCH-003 | explicit | callback、session、設定資料で一貫する。 |
-| CSRF発行・保存 | callbackが256 bit CSRF tokenを生成し、hashとServer保護鍵によるciphertextだけを新規sessionへ保存する。平文をDB、cookie、redirect、ログへ出さない。 | DEC-FEAT-001、DEC-FEAT-004、BR-015–016 | explicit | `session-contract.md`、callback operation、DB schema、設定資料、test strategyが一致する。 |
-| CSRF復元 | bootstrapは有効sessionに限りciphertextをServer内で復号し、復号値をhash化して保存hashと定数時間比較し、一致時だけ`no-store`の同一origin応答で平文を返す。 | DEC-FEAT-001、DEC-FEAT-004 | derived | hashは平文を復元できないため、承認済みのciphertext保存が復元経路を一意に補う。復号失敗・hash不一致はtokenを返さず503でfail closedと定める。 |
-| CSRF状態変更照合 | mutation／有効session logoutはtrusted `Origin`とbootstrap由来tokenのhash照合をともに要求する。 | DEC-FEAT-001 | explicit | operation、HTTP、画面仕様、test strategyで一致する。 |
-| legacy session移行 | `001`を変更せず、`002`がNULL可ciphertext列を追加し、NULLかつ未失効のsessionを同じmigration transactionで失効する。 | DEC-FEAT-004 | explicit | DB資料がversion、順序、同一transaction、再ログインを定義する。既存ciphertextの安全なbackfillを試みない。 |
-| migration後の認可 | NULL ciphertextのlegacy recordは失効済みであり、bootstrap／管理guardで匿名・再ログインへ収束する。新規sessionはciphertextを必須とする。 | DEC-FEAT-004 | explicit | session、DB、bootstrap、read/mutation guard、HTTP、E2Eの契約が矛盾しない。 |
-| migration原子性・再適用 | metadata確認、対象DDL、legacy session失効、version記録を一つのtransactionで行い、失敗時は全てrollbackし、記録済みversionを再適用しない。 | DEC-ARCH-003、DEC-FEAT-004 | derived | 既存のmigration runner契約およびDB資料の順序と一致する。部分適用でlegacy sessionを誤って認可可能にする経路はない。 |
-| 保護記録障害 | DB読取り、ciphertext復号、hash照合に失敗した場合は503 `authentication_unavailable`、cookie・idle期限・業務状態は不変とする。 | DEC-FEAT-001、DEC-FEAT-004 | derived | 安全に利用できない保護記録ではfail closedとする承認済み方針を具体化している。 |
-| 秘密情報境界 | CSRF平文はbootstrap成功応答以外のBrowser出力、生成HTML、URL、永続ブラウザ保存、ログ、fixtureに出さない。 | BR-015–016、NFR-001・003、DEC-ARCH-003 | explicit | session、HTTP、画面、設定、テスト資料で追跡できる。 |
+| 管理者認可 | Googleで検証済みのメールとServer限定許可メールの完全一致、および有効sessionだけで管理操作を許可する。 | REQ-026〜027、BR-001、DEC-ARCH-003 | explicit | `design.md`、session契約、read/mutation guard、HTTP契約で同じ条件を定義している。 |
+| control-plane入口 | 後続FEAT-002の状態確認はread guard、開始・取消・再認証はmutation guardを通す。未認証、許可メール不一致、Origin/CSRF不正ではbrokerに到達させない。 | REQ-031〜032、BR-018〜019、DEC-ARCH-005 | explicit / derived | FEAT-001は共通認可結果だけを所有し、broker operation・protocolをFEAT-002へ残している。guard失敗時に後続業務処理を開始しないためbroker非到達は一意に導ける。 |
+| 外部identity境界 | Google `sub`、Google token、ChatGPT/Codex account識別子、Codex credentialを認可入力、session属性、許可設定へ追加しない。 | BR-019〜020、CON-005、DEC-ARCH-005、DEC-ARCH-008 | explicit | `design.md`、runtime configuration、test strategyが固定`sub` allowlist、本人照合結果、対応付け情報を明示的に禁止している。 |
+| 撤回Decisionの排除 | `authorized_session_id`、`identity_link_verification`、外部identityの保存・照合・保持期間を導入しない。 | DEC-ARCH-007（撤回）、DEC-ARCH-008 | explicit | FEAT-001の現行設計、DB schema、HTTP契約、session契約、設定契約に当該field・状態・保持契約はない。 |
+| credential・短命値境界 | Google credential/sessionをCodexへ転用せず、Codex credential、認可code、refresh token、device-auth短命値をFEAT-001のBrowser、session、DB、ログ、fixtureへ導入しない。 | BR-020、CON-006〜007、NFR-011、DEC-ARCH-005 | explicit | FEAT-001はGoogle認可の既存境界だけを保持し、Codex credential・device-authの具体契約をFEAT-002へ分離している。 |
+| Backend/brokerの責務分離 | FEAT-001はBrowser→Backendの認可、FEAT-002はbroker operation・credential・短命値・監査、DEC-ARCH-006はmTLSを所有する。 | Initial Design、DEC-ARCH-005〜006 | explicit | 依存方向・対象外・テスト境界にbroker protocol、credential、transportを再定義していない。 |
+| 画面とHTTPの整合 | 管理認証画面はbootstrap、Google開始/callback、read/mutation guard、logoutの状態とHTTP契約を追跡し、秘密値を表示しない。 | REQ-026〜027、DEC-FEAT-001、DEC-ARCH-003 | explicit | screen specification、HTTP契約、use caseがmethod、状態、401/403/503、cookie/CSRFの受渡しを対応付けている。 |
 
 ## 資料間整合監査
 
-- 要件→Feature設計→画面仕様→HTTP／operation資料を照合した。bootstrapでtokenを実行時メモリだけへ保持し、mutation／logoutにheaderで渡し、401・403・503時の画面遷移とtoken破棄・維持を定めている。画面、HTTP、operationの入出力・状態変更・エラーに矛盾はない。
-- callbackはhashとciphertextを同時に保存し、bootstrapは復号後に同じhashで照合する。復号成功だけ、またはhash一致だけでtokenを返す経路は設計上存在しない。復号・hash照合の失敗を匿名成功へ変換せず503にするため、ciphertext改竄、保護鍵不整合、記録破損は認可の根拠にならない。
-- `002`は既存`001`を変更・再適用せず、NULL可列の追加後にciphertextを持たない未失効sessionを失効する。migration中に失敗すればDDL、失効、version記録が同時にrollbackされ、成功後はlegacy recordが有効session判定を満たさない。bootstrapのcookie削除付き匿名応答、または管理操作の401により再ログインへ収束する契約と整合する。
-- `csrf_token_ciphertext`をNULL可にするのは、既存schemaに対する追加migrationと、既に失効したlegacy rowを保持するためである。設計は新規sessionでciphertextを必須とし、NULLを認可・bootstrapに用いないため、nullableな物理列が新規資格の公開・運用意味を変えるものではない。
-- DB access map、operation資料、test strategyを照合した。`002`の適用・再適用・rollback、NULL ciphertext legacy session失効、新規sessionのhash/ciphertext保存、bootstrap復号とhash不一致、HTTP 503、再ログインをunit／integration／HTTP／E2Eへ割り当てており、実装者へ安全性判断を委ねていない。
-- 既存の保護サービスはPKCE verifier用にServer鍵によるauthenticated encryptionの`Seal`／`Open`を提供している。詳細設計はこの承認済み保護境界をCSRF ciphertextへ同じく使用し、暗号方式・鍵を新たな公開契約や利用者Decisionとして増やしていない。
+- 要件→FEAT-001設計→session/read/mutation guard→HTTP契約→画面仕様を照合した。許可メール、session、Origin、CSRFの責務と、read/mutationの差および失敗時の非到達が一貫している。
+- REQ-031/BR-018の「開始した管理者本人」は外部account識別子による技術的照合を意味しない。設計はこの運用前提を明記しつつ、認可条件を許可メールと管理sessionへ限定しており、DEC-ARCH-008と整合する。
+- 外部identityを保持するDB column、HTTP field、設定、監査主体、Browser表示のいずれも現行詳細設計にない。旧`DEC-FEAT-005`の本文には固定`sub` allowlist等が残るが、文書先頭でSupersededかつ実装根拠に用いないと明記されており、現行規範とは衝突しない。
+- FEAT-001の画面仕様は認証基盤共通の状態・操作だけを定義し、FEAT-002が所有するdevice authorization画面、短命値、broker状態を先取りしていない。画面→API対応、loading/error、アクセシビリティ、responsive、秘密情報非露出を追跡できる。
+- PostgreSQL schema/migrationは管理OAuth transactionとsessionだけを扱い、撤回済みDEC-ARCH-007由来のidentity照合・90日保持migrationを含まない。これはFEAT-001の範囲と一致する。
 
 ## 人間Decision境界
 
-DEC-FEAT-004のL3判断（migration時に既存sessionを失効し、一度だけ再ログインを求める）は承認済みである。ciphertextの平文保存、別CSRF方式、既存hashの置換など、未承認の互換方式を採用する記述はない。新たなL3/L4 Decisionは検出しなかった。
+control-planeを許可済み管理者へ開くこと、brokerだけがcredentialを保持すること、外部identityを本人照合・対応付けしないこと、mTLS transportは、それぞれ承認済みDEC-ARCH-005、DEC-ARCH-008、DEC-ARCH-006が根拠である。今回の詳細設計はこれらを再決定しておらず、新たなL3/L4判断はない。
 
 ## 差し戻し事項
 
@@ -51,8 +49,8 @@ DEC-FEAT-004のL3判断（migration時に既存sessionを失効し、一度だ�
 
 **pass**
 
-CSRF ciphertextの保存・復元・hash照合、`002_admin_session_csrf_ciphertext`のtransaction境界、legacy sessionの失効と再ログインへの収束は、承認済みDEC-FEAT-004と上流の認証・秘密情報境界に根拠を持ち、詳細設計・operation・DB／migration・HTTP・設定・検証資料間で矛盾なく実装可能である。
+FEAT-001は、アプリ内の認可を許可メールと有効sessionに限定し、外部ChatGPT/Codex accountの識別子・本人照合・対応付けを導入しない。撤回済みDEC-ARCH-007の契約を現行設計から排除しつつ、承認済みDEC-ARCH-008とFEAT-002のbroker責務を正しく分離している。
 
 ## 次ゲート
 
-`implementation-readiness-review`。このpassはimplementation handoff可を意味しない。利用者による更新後の詳細設計の明示承認と、独立した実装準備性レビューのpassが必要である。
+`implementation-readiness-review`。この`pass`はimplementation handoff可を意味しない。更新後の詳細設計に対する利用者の明示承認と、設計者・本レビュー実施者とは異なるfresh subagentによる実装準備レビューの`pass`が必要である。

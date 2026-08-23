@@ -14,6 +14,8 @@
 
 起動時に全設定の存在・形式、origin/callbackの整合、Secretと保護鍵の空値でないことを検証する。いずれかが不正なら管理認証endpointを提供せず起動を失敗させる。本番の具体値とGoogle Console登録はリリース前提条件であり、配置運用責任者が変更を同期する。
 
+Codex subscription認証control-planeに追加の運用者設定はない。固定Google OIDC `sub` allowlist、外部ChatGPT/Codex account識別子、本人照合結果、対応付け情報を設定へ追加してはならない。許可メール、有効session、Origin、CSRFという既存の共通guardだけを後続Featureへ適用する。
+
 loopback HTTPの許容はローカル開発・限定的な非本番接続の設定検証だけを緩和するものであり、cookie属性を緩和しない。`__Host-`接頭辞と`Secure`属性は全環境で維持する。したがって、Browserでtransaction/session cookieを往復させるローカルまたはCIのOAuth E2Eは、TLSを持つloopback trusted app originを使用し、test doubleのcallbackもその固定HTTPS URIへ戻す。HTTP loopbackを使う場合は、Secure cookieを要するBrowser OAuth E2Eの成功条件に含めない。
 
 ## Google境界

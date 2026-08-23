@@ -1,139 +1,150 @@
 # FEAT-001 実装タスク — 管理者本人確認と管理アクセス
 
-## Task一覧
+## 分割方針
 
-| ID | タイトル | 論理領域 | 依存 |
-| --- | --- | --- | --- |
-| TASK-001-01 | Backend／Frontend分離と4層認証基盤の構造移行を行う | 実行基盤・構造境界 | なし |
-| TASK-001-02 | 認証設定とGoogle外部境界を実装する | 設定・外部OAuth境界 | TASK-001-01 |
-| TASK-001-03 | 管理認証の保護記録とmigrationを実装する | 永続化・migration | TASK-001-01 |
-| TASK-001-04 | Google OAuth/OIDCによる管理session発行を実装する | Application・認証・外部連携 | TASK-001-02、TASK-001-03 |
-| TASK-001-05 | 管理session・CSRF・共通アクセスガードを実装する | Application・認可・セキュリティ | TASK-001-02、TASK-001-03 |
-| TASK-001-06 | 管理認証画面の状態と操作を実装する | presentation | TASK-001-01、TASK-001-04、TASK-001-05 |
-| TASK-001-07 | 認証契約と構造境界の検証を自動化する | testing / verification | TASK-001-01〜06 |
+承認済みの詳細設計に従い、管理者本人確認、保護記録、管理session、共通guard、管理画面、検証を、操作と安全性の境界ごとに分ける。FEAT-001はGoogleの検証済みメールアドレスと有効な管理sessionだけを扱う。Codex/ChatGPTの外部account識別子、本人照合、対応付け、識別子保存は導入しない。
 
-## TASK-001-01 Backend／Frontend分離と4層認証基盤の構造移行を行う
+| ID | タイトル | 論理領域 | 依存 | Issue状態 | Issue |
+| --- | --- | --- | --- | --- | --- |
+| TASK-001-01 | 管理認証の実行・依存境界を成立させる | 構造・依存境界 | なし | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-001-02 | 管理認証の設定と外部本人確認境界を提供する | 設定・外部本人確認 | TASK-001-01 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-001-03 | 認証transactionと管理sessionの保護記録を提供する | 永続化・保護記録 | TASK-001-01 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-001-04 | Google本人確認から管理sessionを発行する | ログイン操作 | TASK-001-02、TASK-001-03 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-001-05 | 管理sessionと共通アクセスguardを提供する | 認可・CSRF・logout | TASK-001-02、TASK-001-03 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-001-06 | 管理認証画面の状態と操作を提供する | 管理UI | TASK-001-01、TASK-001-04、TASK-001-05 | creation_required | 未作成 |
+| TASK-001-07 | 管理認証契約と責務境界を検証する | 自動検証 | TASK-001-01〜TASK-001-06 | creation_required | 未作成 |
 
-**目的:** 信頼済み認証アプリケーションをBackend、管理UIをFrontendとして分離し、Backendを`handler`、`usecase`、`repository`、`domain`および`cmd`へ明示配置する。既存の認証設定・Google境界を安全に維持したまま、以降の認証機能を承認済みの依存規則に従って実装できる基盤を成立させる。
+## TASK-001-01 管理認証の実行・依存境界を成立させる
+
+**目的:** 信頼済みの管理認証処理と管理UIの責務を分離し、設定読取り、HTTP契約変換、認証操作、外部I/O、認可規則の依存方向を承認済み設計どおりに成立させる。
 
 **関連要件:** REQ-026、REQ-027、BR-015、NFR-001、NFR-003
 
-**作業内容:** Backendを独立したGo依存・検証単位へ移行し、Frontendを独立した管理UIの作業領域として成立させる。Backendでは`cmd`をcomposition root、`handler`をGin HTTP境界、`usecase`を認証操作とport、`repository`をPostgreSQL・Google・暗号などの外部I/O、`domain`を業務規則として分離する。既存の安全な起動時設定検証は`cmd`に、Google外部通信は`repository`に置き、後続Taskで認証機能を拡張できる境界を成立させる。
-
 **受け入れ基準:**
 
-- `backend/`と`frontend/`の責務が[Clean Architecture境界](design/architecture-boundaries.md)に一致し、`backend/`には`cmd`、`handler`、`usecase`、`repository`、`domain`が明示配置される。Frontendは同一originのHTTP契約以外のBackend内部、PostgreSQL、Google、秘密情報へ依存しない。
-- Backendは独立したGo moduleおよび検証単位となり、Go依存はBackendだけで管理される。旧来のroot Go moduleがBackend依存の正本として残らない。
-- `cmd`は設定読取り・起動時検証・依存の組み立てに限定される。`domain`は外部層へ、`usecase`はGin、PostgreSQL、Google、環境設定、`repository`実装へ、`handler`は`repository`へ、`repository`は`handler`へ直接依存しない。
-- Ginは`handler`でHTTP route、middleware、request/response、redirect、cookieの契約変換だけを担当し、Domain規則、認可判定、Google claim検証、SQL実行を重複して保持しない。
-- 構造移行中も、設定不備では認証機能を提供せず安全に起動失敗となり、秘密値をBrowser、生成HTML、ログ、fixtureへ出さない。
+- 管理UIは同一originのHTTP契約だけを利用し、認証処理の内部、外部本人確認、保護記録、秘密値へ直接依存しない。
+- 信頼済みServerでは、起動時設定・依存組立、HTTP契約変換、認証操作、外部I/O、認可規則の責務と依存方向が[構造境界](design/architecture-boundaries.md)に一致する。
+- 外部本人確認、保護記録、設定、HTTP境界の都合が認可規則へ漏れず、認可規則の都合が外部I/Oへ重複実装されない。
+- 設定不備では管理認証を提供せず安全に停止し、秘密値をBrowser、公開表示、ログ、fixtureへ出さない。
 
-## TASK-001-02 認証設定とGoogle外部境界を実装する
+**対象外:** Google本人確認の具体的な操作、保護記録、管理session、画面操作、横断的な自動検証。
 
-**目的:** 承認済み設定とGoogle本人確認の外部I/Oを、Applicationから隔離した安全で差し替え可能な境界として提供する。
+## TASK-001-02 管理認証の設定と外部本人確認境界を提供する
+
+**目的:** 許可メール、信頼済みorigin、固定callback、外部本人確認に必要な設定とI/Oを、認証操作から隔離して安全に提供する。
 
 **関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001、NFR-003
 
-**作業内容:** trusted app origin、固定callback、Google OAuth Client、許可メール、DB接続情報、保護鍵をServer限定で扱い、起動時に相互整合を検証する。Googleの認可開始、Token交換、discovery/JWKS、OIDC検証、時刻・乱数・保護に必要な外部能力をApplication portへ提供する。
+**受け入れ基準:**
+
+- trusted origin、callback、許可メール、保護に必要なServer限定設定の欠落または不整合時は、管理認証を提供せず安全に停止する。
+- 外部本人確認は、承認済みscope、timeout、再試行方針、検証条件に従い、検証済みメールアドレスまたは安全な失敗分類だけを認証操作へ返す。
+- 秘密値、token、cookie値、許可メールを、認証操作の入出力、Browser、公開表示、ログ、fixtureへ出さない。
+- 外部account識別子、Google identityとChatGPT/Codex accountの照合・対応付け・保存を導入しない。
+
+**対象外:** transaction/sessionの永続化、ログインcallbackの業務操作、管理画面、Codex device authorizationとbroker。
+
+## TASK-001-03 認証transactionと管理sessionの保護記録を提供する
+
+**目的:** OAuth transactionとopaqueな管理sessionを、期限、一回使用、失効、保守、競合時の不変性を持つServer保護記録として扱えるようにする。
+
+**関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001、NFR-003
 
 **受け入れ基準:**
 
-- 環境ごとに単一のtrusted app originと固定callback URIを構成し、必須設定の欠落または不整合時は認証機能を提供せず起動に失敗する。
-- Client Secret、許可メール、DB接続情報、保護鍵、tokenおよびcookie値は、必要なServer側外部adapterだけが参照でき、Application入力・出力、Browser、生成HTML、ログ、fixtureへ出ない。
-- Google境界は承認済みの固定scope、10秒timeout、認証フロー中retryなし、Server側のToken／OIDC検証契約に従い、CI/E2Eでtest doubleへ差し替えられる。
-- `usecase`が必要とする設定、本人確認、時刻・乱数・保護の能力はportで表現され、Google固有型、HTTP応答、環境変数、Secretを`usecase`/`domain`へ渡さない。
+- 保護記録のschema、制約、index、migration、初回適用、再適用防止、失敗rollback、中断後再実行が[DB設計](design/database-schema.md)に一致する。
+- transactionの10分・一回使用・置換時無効化、およびsessionの絶対8時間・idle30分・失効状態・保守削除を、競合時にも安全に扱う。
+- cookie値、OAuth state、CSRF token、PKCE verifierの平文を保存しない。新規sessionではCSRF照合用hashとServer保護ciphertextを保存し、ciphertextを持たない旧recordを認可・初期化に使わない。
+- 外部account識別子、本人照合結果、identity対応情報を保護記録や監査記録へ追加しない。
 
-## TASK-001-03 管理認証の保護記録とmigrationを実装する
+**対象外:** 外部本人確認、HTTPへの変換、管理UI、Codex credentialまたはbroker監査。
 
-**目的:** OAuth transactionとopaqueな管理sessionを、Server保護記録として安全に保持・失効・保守できるようにする。
+## TASK-001-04 Google本人確認から管理sessionを発行する
 
-**関連要件:** REQ-026、REQ-027、BR-001、BR-015
-
-**作業内容:** 承認済みのmigrationと保護記録の契約を、`usecase` portとPostgreSQL `repository`へ実現する。期限、一回使用、置換、失効、idle期限更新、保守削除および競合時の不変性を維持する。
-
-**受け入れ基準:**
-
-- schema、constraint、index、migrationの初回適用、再適用防止、失敗rollback、中断後の再実行が[DB設計](design/database-schema.md)に一致する。
-- `002_admin_session_csrf_ciphertext`は`001_admin_auth_schema`を変更せず、ciphertext列の追加、ciphertextを持たない未失効legacy sessionの失効、適用記録を同一transactionで完了させる。既存sessionのCSRF平文をbackfillせず、migration後は再ログインで新sessionを発行する。
-- OAuth transaction、管理session、migration metadataを扱う`usecase` portは、SQL、pool、transaction型を`usecase`/`domain`へ露出しない。
-- DBへcookie値、OAuth `state`、CSRF token、PKCE verifierの平文を保存しない。新規管理sessionはCSRF tokenの照合用hashとServer保護ciphertextをともに保存し、ciphertextがNULLのlegacy recordを認可・bootstrapに使わない。
-- OAuth transactionは10分・一回使用・置換時無効化、sessionは絶対8時間・idle30分・失効状態を保持し、競合するcallbackでも一度だけ消費される。
-- 期限後24時間を超える対象だけを保守削除し、保守削除の失敗を認証許可の理由にしない。
-
-## TASK-001-04 Google OAuth/OIDCによる管理session発行を実装する
-
-**目的:** Google本人確認の開始・callbackを安全に処理し、検証済み許可メールに完全一致するときだけ管理sessionを発行する。
+**目的:** 本人確認の開始とcallbackを安全に処理し、検証済みメールが唯一の許可メールと完全一致するときだけ管理sessionを発行する。
 
 **関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001
 
-**作業内容:** OAuth開始とcallbackの`usecase`を実現し、`handler`が承認済みHTTP契約へ変換する。transaction、state、nonce、PKCE、OIDC検証、許可メール照合、条件付き一回使用、session発行の責務を一意に保つ。
+**受け入れ基準:**
+
+- ログイン開始は承認済みHTTP契約の同一origin要求だけを受け、成功時だけtransactionを作成して外部本人確認へ遷移する。入力、Origin、保護記録の失敗では外部遷移やtransaction変更を行わない。
+- callbackはtransactionを原子的に一回使用へ確保してから、Server側だけで交換・検証を実行する。
+- `email_verified=true`のメールが許可メールと完全一致するときだけ管理sessionを発行し、それ以外のメール、未検証、失敗、取消、期限切れ、再使用では発行しない。
+- cookie、副作用、redirect、`no-store`、失敗時の非露出は[HTTP契約](design/http-contract.md)と[callback操作設計](design/operations/oauth-callback.md)に一致する。
+
+**対象外:** 共通read/mutation guard、管理画面、Codex subscription認証の開始・状態・取消。
+
+## TASK-001-05 管理sessionと共通アクセスguardを提供する
+
+**目的:** 後続Featureの管理読取りと状態変更を有効な管理sessionだけに限定し、状態変更をtrusted OriginとCSRFから保護する。
+
+**関連要件:** REQ-026、REQ-027、REQ-031、REQ-032、BR-001、BR-015、BR-018、BR-019、BR-020、NFR-001、NFR-003、NFR-011
 
 **受け入れ基準:**
 
-- OAuth開始は同一originのform POSTだけを受け、成功時にtransaction cookieを設定してGoogleへ`303`する。入力・Origin・保護記録の失敗時はtransactionを変更せず、Googleへ遷移しない。
-- callbackはtransactionを原子的に一回使用へ確保してから、Server側だけでToken交換とOIDC検証を行う。
-- `email_verified=true`のメールが許可メールと完全一致したときだけsession cookieを発行し、別メール、未検証、失敗、取消、期限切れ、再使用では管理sessionを発行しない。
-- callbackのcookie、副作用、redirect、`no-store`、失敗時の秘密情報非露出は[HTTP契約](design/http-contract.md)と[callback操作設計](design/operations/oauth-callback.md)に一致する。
-- `handler`は`usecase`の結果をHTTP契約へ変換するだけであり、Google検証・許可メール照合・保護記録操作を直接実行しない。
+- session初期化は、有効sessionのServer保護ciphertextを復号し、保存hashと定数時間比較してからだけCSRF tokenを返す。失敗時はcookie、idle期限、業務状態を変更せず安全な障害へ収束する。
+- 管理読取りは有効sessionを必須とし、無効時に管理データを返さない。管理状態変更は有効session、trusted Origin、同期CSRF tokenを必須にし、成功時だけidle期限を更新する。
+- logoutは認可・CSRFを満たす有効sessionを失効し、信頼済みoriginからの匿名・期限切れ・失効済みsessionは業務状態を変えず匿名へ冪等に収束する。Origin不正または保護記録障害の副作用は契約どおりとする。
+- FEAT-002のCodex subscription認証control-planeには、この管理read/mutation guardの認可結果だけを提供する。外部ChatGPT/Codex accountの本人照合、識別子保存、Google identityとの対応付けを条件またはsession属性として導入しない。
+- 未認証、許可メール不一致、Origin不正、CSRF不正の要求を後続Featureのbroker到達前に拒否し、公開閲覧へ管理資格情報を渡さない。
 
-## TASK-001-05 管理session・CSRF・共通アクセスガードを実装する
+**対象外:** Codex device authorization、broker通信、credentialの取扱い、生成処理、外部accountの識別・監査。
 
-**目的:** 後続Featureの管理読取り・状態変更を有効sessionだけに限定し、状態変更をCSRFから保護する。
+## TASK-001-06 管理認証画面の状態と操作を提供する
 
-**関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001、NFR-003
-
-**作業内容:** session初期化、管理read guard、管理mutation guard、logoutを、`usecase`の認可規則と`handler`の契約変換へ分離して実現する。cookie、CSRF token、Origin、期限、失効、許可メール再照合、障害時fail closedを承認済み契約どおりに扱う。
-
-**受け入れ基準:**
-
-- session cookieとtransaction cookieの名称、`Secure`、`HttpOnly`、`SameSite`、`Path`、`Domain`、期限、削除属性が[session契約](design/session-contract.md)に一致する。
-- session初期化は有効sessionのServer保護ciphertextを復号し、復号値hashと保存hashを定数時間比較してからだけCSRF tokenを返す。無効時は匿名状態へ、読取り・復号・照合障害時はcookie、idle期限、業務状態を変えず`503`へ安全に収束する。
-- 管理読取りは有効sessionを必須とし、無効時に業務データを返さない。管理状態変更は有効session、trusted Origin、同期CSRF tokenを必須にし、成功時だけidle期限を更新する。
-- logoutは有効sessionでは認可・CSRF後に失効し、trusted Originからの匿名・期限切れ・失効sessionでは業務状態を変更せずcookie削除と匿名状態へ冪等に収束する。Origin不正・CSRF不正・保護記録障害時の副作用は契約どおりとする。
-- 公開HTMLの匿名閲覧へ管理認証を要求せず、資格情報を隔離originへ渡さない。
-
-## TASK-001-06 管理認証画面の状態と操作を実装する
-
-**目的:** 管理者が安全にログイン、認証状態の確認、再試行、logoutを行えるようにする。
+**目的:** 管理者がログイン、認証状態の確認、障害時の再試行、logoutを、安全な同一origin操作として行えるようにする。
 
 **関連要件:** REQ-026、REQ-027、BR-015、NFR-001、NFR-003
 
-**作業内容:** Frontendに、同一origin HTTP契約だけを利用する管理認証画面を実装する。初期化、ログイン案内、認証済み、認証基盤障害、callback後の遷移、logoutを、画面設計仕様書の状態・操作・アクセシビリティに対応させる。
+**受け入れ基準:**
+
+- 初期化中は管理操作を有効化せず、session初期化の結果に応じて認証済み、ログイン案内、認証基盤障害を表示する。
+- ログイン開始は承認済みのdocument navigationを用い、callback後の遷移と失敗時の安全な表示が[画面設計仕様書](design/screen-specification.md)に一致する。
+- CSRF tokenは画面実行中のメモリだけに保持し、認可失敗、障害、logout後の破棄・再取得・再試行を契約どおりに扱う。
+- ログイン、再試行、logoutはキーボードで操作でき、状態変化を支援技術へ通知し、小さい画面幅でも主操作と安全な失敗要約を利用できる。
+- 許可メール、外部本人確認値、CSRF token、cookie値、Secret、外部ChatGPT/Codex account識別子、内部障害詳細を画面、URL、永続ブラウザ保存、通知へ出さない。
+
+**対象外:** Codex device authorization画面、生成画面、公開HTMLの隔離表示。
+
+## TASK-001-07 管理認証契約と責務境界を検証する
+
+**目的:** 管理認証の認可・保護・永続化・HTTP・画面・責務境界が、承認済み契約を維持することを自動的に検証する。
+
+**関連要件:** FEAT-001全体、REQ-026、REQ-027、REQ-031、REQ-032、BR-001、BR-015、BR-018、BR-019、BR-020、NFR-001、NFR-003、NFR-011
 
 **受け入れ基準:**
 
-- 初期化中は管理操作を有効化せず、session bootstrapの結果に応じて認証済み、ログイン案内、認証基盤障害へ遷移する。
-- ログイン開始はform POSTと`303` document navigationを使用し、成功・失敗の固定遷移に従う。
-- CSRF tokenは画面実行中のメモリだけに保持し、401・403・503・logout成功時の破棄・再取得・再試行が[画面設計仕様書](design/screen-specification.md)に一致する。
-- ログイン、再試行、logoutをキーボードで実行でき、状態変化を支援技術へ通知する。小さい画面幅でも主操作と安全な失敗要約を利用できる。
-- 許可メール、OAuth値、CSRF token、cookie値、Secret、内部障害詳細を画面・URL・永続ブラウザ保存・通知へ出さない。
+- 各責務境界が、[構造境界](design/architecture-boundaries.md)で許可された依存方向を守り、管理UIが同一origin HTTP契約以外へ依存しないことを検証する。
+- 許可・不許可・未検証・取消・期限切れ・transaction再使用・同時callback、Origin/CSRF、session初期化・logoutの主要な正常・異常系を検証する。
+- 保護記録のmigration、再適用、rollback、期限、失効、保守削除、保護記録障害時の不変性を検証する。CSRF ciphertext/hash、旧session失効、復号失敗・hash不一致時の安全な障害も含める。
+- HTTP契約、cookie、`no-store`、redirect、画面のキーボード操作・状態通知・狭い画面幅を検証する。
+- FEAT-002連携では、有効sessionと管理guardだけが認可入力となり、未認証・許可メール外・Origin/CSRF不正がbrokerへ到達しないことを検証する。Google identityとChatGPT/Codex accountの対応付け、外部account識別子の保存、本人照合を導入しないことも検証する。
+- 秘密値、許可メール、token、cookie値、credential、外部account識別子をBrowser、公開表示、ログ、fixtureへ出さないことを検証する。
 
-## TASK-001-07 認証契約と構造境界の検証を自動化する
+**対象外:** broker・Codex credential・device authorizationの実機検証、生成・公開・隔離表示のFeature固有検証。
 
-**目的:** 分離後のBackend／Frontend境界を含む、認可・セキュリティ・DB・HTTP・画面契約の回帰を検出する。
+## Issue追跡と次の操作
 
-**関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001、NFR-003
+TASK-001-01〜05は、後続のFEAT-002生成POSTより先に必要な管理認証基盤として、既存Issue [#105](https://github.com/yukihito-jokyu/topic2html/issues/105)で実装・検証済みとして追跡する。#105はTASK-002-04とTASK-002-08が未完了のため未完了のまま維持する。TASK-001-06/07は後続の未作成Taskとして維持する。
 
-**作業内容:** Domain/Application unit、実PostgreSQL integration、Gin HTTP契約、Google test doubleを用いるTLS loopback E2E、Frontend UI、境界・構造検証を[検証責務](design/test-strategy.md)に従って整備する。
-
-**受け入れ基準:**
-
-- Backendが独立Go moduleとして検証でき、`domain`の外部技術非依存、`usecase`のport限定依存、`repository`のport実装と外部I/O隔離、Gin `handler`の契約変換、`cmd`限定の設定読取り・composition、FrontendのHTTP契約限定依存を構造検証で確認する。
-- port doubleによるunitで、許可・不許可・未検証・取消・期限切れ・transaction再使用・同時callback、Origin/CSRF、session・logoutの主要な正常・異常系を検証する。
-- 実PostgreSQLでmigrationの適用・再適用・rollback、制約・期限・失効・保守削除、保護記録障害時の不変性を検証する。
-- `002_admin_session_csrf_ciphertext`の適用・再適用・rollback、ciphertextなしlegacy sessionの失効、新規sessionのCSRF hash/ciphertext保存、ciphertext復号失敗・hash不一致時の`503`と副作用不変を検証する。
-- Gin HTTP adapter経由で、HTTPのURI・method・form・303・JSON・status・header・cookie・`no-store`、Origin/CSRF・logout例外を契約どおり検証する。
-- TLSを持つloopback trusted app originとGoogle test doubleによるE2Eで、認証画面の遷移、管理読取り拒否、cross-origin拒否、logout分岐、秘密値非露出、`__Host-`/`Secure` cookieを確認する。
-- キーボード操作、状態通知、狭い画面幅での主操作を確認する。
+| Task | Issue状態 | Issue参照 | 依存Task | 次の操作 |
+| --- | --- | --- | --- | --- |
+| TASK-001-01 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) | なし | 完了 |
+| TASK-001-02 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) | TASK-001-01 | 完了 |
+| TASK-001-03 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) | TASK-001-01 | 完了 |
+| TASK-001-04 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) | TASK-001-02、TASK-001-03 | 完了 |
+| TASK-001-05 | completed | [#105](https://github.com/yukihito-jokyu/topic2html/issues/105) | TASK-001-02、TASK-001-03 | 完了 |
+| TASK-001-06 | creation_required | null | TASK-001-01、TASK-001-04、TASK-001-05 | #105完了後に再計算 |
+| TASK-001-07 | creation_required | null | TASK-001-01〜TASK-001-06 | 依存完了後に再計算 |
 
 ## 実装へ委譲する事項
 
-- 承認済みの配置責務を満たす内部file path、package・class・function名、画面component構成
-- 承認済みHTTP／DB／画面／境界契約を変えない局所的なAPI選択とコード構造
+- 承認済みの責務境界を満たす内部の配置、symbol、library/API選択、局所的なコード構造
+- 承認済みHTTP、DB、画面、外部境界の契約を変えない実装方法
 
 ## 他Featureの責務
 
-- FEAT-002: 生成、検証、再試行、試行履歴とその業務API・画面
-- FEAT-003: 版・公開の業務API・画面
-- FEAT-004: タグ・掲載場所の業務API・画面
+- FEAT-002: Codex subscription認証control-plane、broker、device authorization、credential、生成・検証・再試行・試行履歴
+- FEAT-003: 版・公開の業務契約と画面
+- FEAT-004: タグ・掲載場所の業務契約と画面
 - FEAT-005: 生成HTMLの隔離表示と隔離originの結合検証

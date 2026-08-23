@@ -1,6 +1,6 @@
 # 業務ルール
 
-すべての情報源はGitHub issue #87、状態はconfirmedである。
+BR-001からBR-016の情報源はGitHub issue #87、BR-017からBR-020の情報源は、承認済みDecisionとこれを更新する利用者の明示要件（2026-08-22）であり、状態はconfirmedである。
 
 | ID | ルール |
 | --- | --- |
@@ -20,3 +20,7 @@
 | BR-014 | 少なくとも1つの合格済み版を持つコンテンツだけにタグ・掲載場所を設定できる。 |
 | BR-015 | 閲覧者へ未承認版、過去版、版履歴、生成試行、失敗記録、管理情報を表示しない。 |
 | BR-016 | 失敗要約に詳細な内部ログ、資格情報、秘密値、内部データを含めない。 |
+| BR-017 | Codex生成には、device authorizationで確立したCodex利用資格のあるChatGPT account/subscriptionの現在の資格情報だけを使用し、API keyへのfallbackを設けない。brokerは現在の資格情報1組だけを共有実行状態として扱う。 |
+| BR-018 | 事前登録済みGoogleメールアドレスによる認可を通過した管理者は、管理UIから生成実行境界のsubscription認証を開始、状態確認、取消、再認証できる。device authorizationは、その管理者本人が利用するCodex利用資格のあるChatGPT/Codex accountで完了する。 |
+| BR-019 | Codex subscription認証control-planeの操作認可は既存のGoogleメールアドレスによる管理者認可だけで判定する。固定のGoogle OIDC `sub` allowlistは設けない。topic2htmlは外部accountの本人識別子を取得・保存・照合しない。 |
+| BR-020 | GoogleログインのcredentialまたはsessionをCodex credentialへ転用しない。Google管理者認可はCodex accountまたはChatGPT subscriptionの利用資格を付与・代替しない。Codex credential、認可code、refresh tokenを管理Webアプリ、Backend、PostgreSQL、Browser、ログ、fixtureへ渡さない。 |

@@ -1,98 +1,196 @@
 feature:
   id: FEAT-001
   name: 管理者本人確認と管理アクセス
-  planning_status: implementation_ready
+  planning_status: issue_created_awaiting_implementation
 requirements:
   - id: REQ-026
     obligation: 事前登録済みGoogleメールアドレスだけに管理操作を許可する。
   - id: REQ-027
     obligation: 管理者以外による生成・管理操作を拒否する。
+  - id: REQ-031
+    obligation: 許可済み管理者が自身のCodex利用資格で外部device authorizationを完了する運用を支える。ただし外部accountの本人照合・対応付けは行わない。
+  - id: REQ-032
+    obligation: Googleログイン資格情報・sessionをCodexへ渡さず、外部Codex credentialをtopic2htmlへ取り込まない。
 business_rules:
   - id: BR-001
     obligation: 許可メールは一件だけであり、検証済みメールとの完全一致で認可する。
   - id: BR-015
     obligation: 管理情報・秘密情報を公開・失敗表示へ出さない。
+  - id: BR-018
+    obligation: 許可済み管理者本人が自身のCodex利用資格で外部device authorizationを完了する。
+  - id: BR-019
+    obligation: 外部ChatGPT/Codex account識別子の収集、保存、照合、Google identityとの対応付けを行わない。
+  - id: BR-020
+    obligation: Googleログイン資格情報・sessionとCodex credentialを相互に移送しない。
 logical_areas:
-  - Backend／Frontend分離と実行基盤
-  - cmd・handler・usecase・repository・domainの構造境界
-  - 設定・Google OAuth/OIDC外部境界
-  - 保護記録・migration
-  - OAuth/OIDC本人確認と管理session発行
-  - session・CSRF・管理アクセスガード
+  - 管理認証の実行・依存境界
+  - 設定と外部本人確認境界
+  - 認証transactionと管理sessionの保護記録
+  - Google本人確認と管理session発行
+  - 管理session、CSRF、read/mutation guard、logout
   - 管理認証画面
-  - 自動検証
+  - 契約・責務境界の自動検証
 tasks:
   - id: TASK-001-01
-    purpose: Backend／Frontend分離、Backend独立Go module、cmd・handler・usecase・repository・domainの明示配置、Ginのhandler限定、依存規則への構造移行を成立させる。
+    purpose: 管理認証の実行・依存境界を成立させる。
     depends_on: []
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-01-管理認証の実行依存境界を成立させる
   - id: TASK-001-02
-    purpose: 認証設定とGoogle外部境界をApplicationから隔離して提供する。
+    purpose: 管理認証の設定と外部本人確認境界を提供する。
     depends_on: [TASK-001-01]
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-02-管理認証の設定と外部本人確認境界を提供する
   - id: TASK-001-03
-    purpose: 管理認証の保護記録とmigrationをApplication portおよびPostgreSQL外部adapterとして実装する。
+    purpose: 認証transactionと管理sessionの保護記録を提供する。
     depends_on: [TASK-001-01]
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-03-認証transactionと管理sessionの保護記録を提供する
   - id: TASK-001-04
-    purpose: Google OAuth/OIDCの本人確認と管理session発行をApplication use caseとHTTP契約へ実装する。
+    purpose: Google本人確認から管理sessionを発行する。
     depends_on: [TASK-001-02, TASK-001-03]
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-04-google本人確認から管理sessionを発行する
   - id: TASK-001-05
-    purpose: 管理session・CSRF・共通アクセスガードをApplication規則とHTTP契約へ実装する。
+    purpose: 管理sessionと共通アクセスguardを提供する。
     depends_on: [TASK-001-02, TASK-001-03]
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-05-管理sessionと共通アクセスguardを提供する
   - id: TASK-001-06
-    purpose: 同一origin HTTP契約だけを利用する管理認証画面の状態と操作を実装する。
+    purpose: 管理認証画面の状態と操作を提供する。
     depends_on: [TASK-001-01, TASK-001-04, TASK-001-05]
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-06-管理認証画面の状態と操作を提供する
   - id: TASK-001-07
-    purpose: 認証契約、Backend／Frontend分離、Clean Architecture境界を自動検証する。
+    purpose: 管理認証契約と責務境界を検証する。
     depends_on: [TASK-001-01, TASK-001-02, TASK-001-03, TASK-001-04, TASK-001-05, TASK-001-06]
+    acceptance_criteria_reference: features/FEAT-001/tasks.md#task-001-07-管理認証契約と責務境界を検証する
 acceptance_criteria:
   source: tasks.mdの各Task受け入れ基準およびdesign/test-strategy.md
   feature_complete:
-    - BackendとFrontendが承認済み責務に分離され、Backendは独立Go module・検証単位としてcmd、handler、usecase、repository、domainを明示配置する。
-    - Ginはhandlerに限定され、domainは外部層へ、usecaseはGin、PostgreSQL、Google、環境設定、repository実装へ、handlerはrepositoryへ、repositoryはhandlerへ直接依存しない。
-    - 許可メールの検証済みGoogle利用者だけが管理操作を行える。
-    - 未認証・不許可・失敗・取消・期限切れ・再使用では管理操作を行えない。
-    - 管理認証の画面、API、DB、Cookie、CSRF、外部OAuth、検証が設計契約に一致する。
+    - 許可メールと完全一致する検証済みGoogleメールだけが管理操作を行える。
+    - 未認証、不許可、未検証、失敗、取消、期限切れ、再使用では管理操作を行えない。
+    - 管理read/mutation guardが、後続Featureのbroker到達前に未認証、許可メール外、Origin不正、CSRF不正を拒否する。
+    - Google identityとChatGPT/Codex accountの本人照合、識別子保存、対応付けを導入しない。
+    - Googleログイン資格情報・sessionとCodex credentialを相互に移送せず、秘密値をBrowser、公開表示、ログ、fixtureへ出さない。
+    - 管理認証の画面、HTTP、保護記録、外部本人確認、責務境界、検証が承認済み設計契約に一致する。
+issue_tracking:
+  - task_id: TASK-001-01
+    issue_state: completed
+    issue_ref: "https://github.com/yukihito-jokyu/topic2html/issues/105"
+    dependency_task_ids: []
+    dependency_issue_refs: []
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-01-管理認証の実行依存境界を成立させる
+  - task_id: TASK-001-02
+    issue_state: completed
+    issue_ref: "https://github.com/yukihito-jokyu/topic2html/issues/105"
+    dependency_task_ids: [TASK-001-01]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-02-管理認証の設定と外部本人確認境界を提供する
+  - task_id: TASK-001-03
+    issue_state: completed
+    issue_ref: "https://github.com/yukihito-jokyu/topic2html/issues/105"
+    dependency_task_ids: [TASK-001-01]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-03-認証transactionと管理sessionの保護記録を提供する
+  - task_id: TASK-001-04
+    issue_state: completed
+    issue_ref: "https://github.com/yukihito-jokyu/topic2html/issues/105"
+    dependency_task_ids: [TASK-001-02, TASK-001-03]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-04-google本人確認から管理sessionを発行する
+  - task_id: TASK-001-05
+    issue_state: completed
+    issue_ref: "https://github.com/yukihito-jokyu/topic2html/issues/105"
+    dependency_task_ids: [TASK-001-02, TASK-001-03]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-05-管理sessionと共通アクセスguardを提供する
+  - task_id: TASK-001-06
+    issue_state: creation_required
+    issue_ref: null
+    dependency_task_ids: [TASK-001-01, TASK-001-04, TASK-001-05]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-06-管理認証画面の状態と操作を提供する
+  - task_id: TASK-001-07
+    issue_state: creation_required
+    issue_ref: null
+    dependency_task_ids: [TASK-001-01, TASK-001-02, TASK-001-03, TASK-001-04, TASK-001-05, TASK-001-06]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs:
+      - features/FEAT-001/tasks.md#task-001-07-管理認証契約と責務境界を検証する
+next_action:
+  action: implement_issue
+  task_id: TASK-002-04
+  issue_ref: "https://github.com/yukihito-jokyu/topic2html/issues/105"
+  rationale: TASK-001-01〜05は実装・検証済みであり、#105の未完了Taskのうち依存が充足している次の着手点はTASK-002-04である。
 constraints:
-  - Go Server、React管理画面、PostgreSQL、Google OAuth/OIDCのServer側検証を使用する。
-  - Ginはhandlerだけに用い、Backendの依存は承認済みのcmd・handler・usecase・repository・domain境界に従う。
-  - backend/は独立Go module・独立検証単位とし、frontend/は同一origin HTTP契約だけを利用する。
-  - opaque cookie、Server側保護記録、同期CSRF token、trusted Origin照合、fail closedを守る。
-  - 新規管理sessionにはCSRF tokenの照合用hashとServer保護ciphertextを保存する。bootstrapはciphertextをServer内で復号し、hashを定数時間照合してからだけtokenを返す。復号・照合・保護記録障害では`503 authentication_unavailable`としてcookie、idle期限、業務状態を変更しない。
-  - "`002_admin_session_csrf_ciphertext`は、ciphertext列の追加、ciphertextを持たない未失効legacy sessionの失効、適用記録を同一transactionで実施する。legacy sessionのCSRF平文をbackfillせず、migration後は再ログインへ収束させる。"
-  - 認証情報・Secret・許可メール・token・cookie値をBrowser、生成HTML、公開表示、ログ、fixtureへ出さない。
-  - 生成HTML隔離originへ資格情報を渡さず、隔離originの結合検証はFEAT-005が所有する。
+  - 管理UIは同一origin HTTP契約だけを利用し、秘密値、認証資格、外部I/O、保護記録へ直接依存しない。
+  - 設定、Secret、許可メール、token、cookie値、credentialをBrowser、公開表示、ログ、fixtureへ出さない。
+  - opaque cookie、Server側保護記録、同期CSRF token、trusted Origin照合、fail-closedを守る。
+  - 管理read/mutation guardは後続Featureのbroker到達前に認可を完結し、Codex credentialまたは外部device authorization値を受け取らない。
+  - Google identityと外部ChatGPT/Codex accountの本人照合、識別子保存、対応付けを行わない。外部device authorizationは開始した許可済み管理者本人が自身の利用資格で完了する運用前提である。
+  - Googleログイン資格情報・sessionをCodexへ渡さず、Codex credentialをtopic2htmlの管理認証へ取り込まない。
 approved_decisions:
-  - DEC-ARCH-001
-  - DEC-ARCH-002
-  - DEC-ARCH-003
-  - DEC-FEAT-001
-  - DEC-FEAT-002
-  - DEC-FEAT-003
-  - DEC-FEAT-004
+  - id: DEC-ARCH-001
+    status: approved
+  - id: DEC-ARCH-002
+    status: approved
+  - id: DEC-ARCH-003
+    status: approved
+  - id: DEC-ARCH-005
+    status: approved
+  - id: DEC-ARCH-008
+    status: approved
+  - id: DEC-FEAT-001
+    status: approved
+  - id: DEC-FEAT-002
+    status: approved
+  - id: DEC-FEAT-003
+    status: approved
+  - id: DEC-FEAT-004
+    status: approved
 interfaces_and_contracts:
-  architecture_boundaries: design/architecture-boundaries.md
-  database_and_migration: design/database-schema.md — `002_admin_session_csrf_ciphertext`はNULL可ciphertext列を追加し、ciphertextなし未失効legacy sessionを同一transactionで失効する。新規sessionではciphertext必須とし、migration失敗時はDDL・失効・version記録を全てrollbackする。
-  session_and_csrf: design/session-contract.md — callbackはCSRF hash/ciphertextを同時に保存し、bootstrapはServer内復号後のhashを定数時間照合してからtokenを返す。復号・照合失敗は503 fail closedである。
-  http: design/http-contract.md
-  operations: design/operations/ — oauth callback、session bootstrap、read/mutation guard、logoutのI/O、副作用、冪等性、DB accessおよびtransaction/rollbackは各operation資料とdatabase-schema.mdに定義済み。
-  runtime_configuration: design/runtime-configuration.md
-  screen_specification: design/screen-specification.md
-  test_strategy: design/test-strategy.md
-  user_operation: design/use-cases/admin-login-and-management.md
-  contract_completeness: complete — PostgreSQL DDL相当、`001`/`002` migration、CSRF ciphertext/hash、legacy session失効、HTTP operation、画面仕様、構造境界、検証責務を上記資料に定義済み。
+  architecture_boundaries:
+    reference: features/FEAT-001/design/architecture-boundaries.md
+    status: complete
+  database_and_migration:
+    reference: features/FEAT-001/design/database-schema.md
+    status: complete
+  session_and_csrf:
+    reference: features/FEAT-001/design/session-contract.md
+    status: complete
+  http:
+    reference: features/FEAT-001/design/http-contract.md
+    status: complete
+  operations:
+    reference: features/FEAT-001/design/operations/
+    status: complete
+  runtime_configuration:
+    reference: features/FEAT-001/design/runtime-configuration.md
+    status: complete
+  screen_specification:
+    reference: features/FEAT-001/design/screen-specification.md
+    status: complete
+  test_strategy:
+    reference: features/FEAT-001/design/test-strategy.md
+    status: complete
+  external_device_authorization_boundary:
+    reference: design.md and DEC-ARCH-008
+    status: complete
+    note: FEAT-001は有効な管理sessionとguardの認可結果だけをFEAT-002へ提供し、外部account識別子の本人照合・保存・対応付けを行わない。
 design_readiness_audit:
   feature_design: completed
   design_review: features/FEAT-001/design-review.md
   design_review_result: pass
   implementation_readiness_review: features/FEAT-001/implementation-readiness-review.md
   implementation_readiness_review_result: pass
-  user_approval: "2026-08-15: 利用者がDEC-FEAT-004を含む更新後の詳細設計を明示承認"
+  user_approval: "2026-08-22: 利用者がDEC-ARCH-008に整合した更新後の詳細設計を明示承認"
   contract_completeness: complete
-  required_diagrams: complete — design.mdに構造図とOAuth callbackのシーケンス図があり、状態遷移図が不要な理由も記録済み。operation別のI/O、状態変更、DB access、transaction/rollbackはdesign/operations/とdatabase-schema.mdに定義済み。
-  executable_foundation: complete — DEC-ARCH-003およびDEC-FEAT-003がGo/Gin、Node.js/React、PostgreSQL、依存管理、分離配置、共通検証を確定している。
-  outcome: 実装者が製品・業務・公開・セキュリティ判断を再設計せずに、CSRF ciphertext/hash、002 migration、legacy session失効、session・CSRF・管理アクセスガードを実装できる。
+  outcome: 承認済み設計をTaskへ分割済み。TASK-001-01〜05は既存Issue #105で実装・検証済みとして追跡し、#105はTASK-002-04とTASK-002-08が未完了のため継続する。TASK-001-06/07のIssue作成、workflow state更新、実装開始は後続gateに従う。
 out_of_scope:
+  - Codex subscription認証control-plane、broker、device authorization、credential、認証監査（FEAT-002）
   - 生成・検証・再試行・試行履歴の業務契約と画面（FEAT-002）
   - 版・公開の業務契約と画面（FEAT-003）
   - タグ・掲載場所の業務契約と画面（FEAT-004）
-  - 生成HTML隔離表示と隔離originの結合検証（FEAT-005）
-  - 承認済みの配置責務を満たす内部file path、symbol、framework API、局所的なコード構造
+  - 生成HTMLの隔離表示と隔離originの結合検証（FEAT-005）
+  - 承認済み責務境界を満たす内部file path、symbol、framework API、library選択、局所的なコード構造

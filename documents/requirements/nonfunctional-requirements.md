@@ -12,3 +12,6 @@
 | NFR-008 | 数値で判定するアクセシビリティ基準は設けない。 |
 | NFR-009 | 学習効果は受け入れ条件にしない。 |
 | NFR-010 | 内容の正しさと分かりやすさは管理者が表示を確認して判断する。 |
+| NFR-011 | Codex credential、その値を復元できる情報、認可code、refresh tokenは、Browser、管理Webアプリ、Backend、PostgreSQL、ログ、fixtureへ露出・保存・中継しない。Google管理ログインのcredentialおよびsessionをCodex credentialへ転用しない。 |
+| NFR-012 | Codex credentialの認証不能、更新・失効または隔離境界の検証不能時は、資格情報を露出せず生成を停止する。 |
+| NFR-013 | Codex subscription認証の操作は、credentialおよび認証情報を含めずに監査可能とする。 |

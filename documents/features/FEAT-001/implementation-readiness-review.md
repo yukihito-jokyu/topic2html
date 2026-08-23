@@ -2,53 +2,46 @@
 
 ## 対象と独立性
 
-`requirements.md`、`design.md`、`design/**`、`decisions/**`、`design-review.md`、正規要件、Initial Design、承認済みDecision、ならびに現行`backend/`を、設計者・design-review担当者・過去のpreflight/実装担当とは異なる実装者視点で監査した。本レビューが変更する成果物は本ファイルだけである。
+`features/FEAT-001/{requirements.md,design.md,design/**,decisions/**,design-review.md}`を、設計更新者および詳細設計レビュー担当者と異なる実装者視点で、既存レビューの結論に依存せず監査した。本レビューが更新するのは本ファイルだけであり、詳細設計、Task、handoff、workflow stateは変更しない。
 
-重点は、承認済みDEC-FEAT-004によるCSRF ciphertext migration、既存sessionの失効、bootstrap／管理ガードのHTTP・永続化契約、現行Backendへの接続可能性である。
+監査根拠は、`requirements/**`、承認済みの`DEC-ARCH-003`、`DEC-ARCH-005`、`DEC-ARCH-006`、`DEC-ARCH-008`、撤回済みの`DEC-ARCH-007`、FEAT-001詳細設計、`documents/.ai/workflow/{artifact-map.yaml,decision-policy.md,state.yaml}`である。
 
-## 実装者が依存できる確定済み契約
+## 実装者が依存する契約
 
-- `002_admin_session_csrf_ciphertext`は`001_admin_auth_schema`の後に、各migrationを個別transactionで昇順適用する。`002`はNULL可の`csrf_token_ciphertext BYTEA`を追加し、ciphertextを持たない未失効legacy sessionを同一transaction内で失効する。DDL、失効更新、適用記録のいずれかが失敗すれば全てrollbackし、記録済みversionは再適用しない。
-- 新規sessionは256 bit CSRF tokenのhashと、同じtokenをServer保護鍵で暗号化したciphertextを保存する。平文はDB、cookie、redirect、URL、ログ、fixture、永続Browser保存へ出さない。ciphertextがNULLのlegacy recordは認可・bootstrapに使わない。
-- bootstrapは有効sessionに限りciphertextをServer内で復号し、復号値のhashと保存hashを定数時間比較してから、`Cache-Control: no-store`の`200 {"authenticated":true,"csrf_token":"..."}`で返す。DB読取り・復号・hash照合の失敗は、cookie、idle期限、業務状態を変更せず`503 authentication_unavailable`へfail closedする。
-- read guardは有効sessionと許可メール再照合を要求し、無効なら業務データを返さず`401`へ収束する。mutation guardはさらにtrusted `Origin`と`X-CSRF-Token`を要求し、全検査成功時だけ後続業務更新と同一transactionでidle期限を更新する。logoutだけはtrusted Origin上の匿名・無効sessionをcookie削除と匿名応答へ冪等に収束させる。
-- `cmd`だけが設定・Secretを読取り検証し、`handler`はGinでHTTP契約へ変換、`usecase`はdomainとportだけ、`repository`はPostgreSQL・Google・保護機能の外部I/Oだけを担う。trusted origin、callback、保護鍵、Google timeout/retry、test double、TLS loopback E2Eの運用責任も定義済みである。
-
-## 現行Backendとの接続監査
-
-| 現行証拠 | 更新後に実装する接続 | 判定 |
-| --- | --- | --- |
-| `backend/repository/postgres/migrations.go`は`001`をtransaction・`schema_migrations`で冪等適用し、`cmd/migrate`がこれを呼ぶ。 | 同じrunnerに`002`を昇順で追加する。`001`は変更・再適用せず、`002`で列追加とlegacy session失効を一つのtransactionにする。 | 合格。migrationのversion、順序、失敗時の挙動が設計で固定されている。 |
-| `domain/auth.AdminSession`、PostgreSQL `CreateAdminSession`／`FindAdminSession`、OAuth callbackは現時点でCSRF hashだけを扱う。 | domain record、repository SQL、callbackのsession保存をhashとciphertextの両方を扱うよう拡張し、新規recordでciphertextを必須にする。 | 合格。既存の責務境界を越えず、追加するfieldと保存・読出しの契約が固定されている。 |
-| `repository/security.Service`はServer限定AES-256-GCMの`Seal`／`Open`を提供し、OAuth PKCE verifierで使用済みである。 | 同じ注入済み保護portでCSRF tokenをseal/openし、bootstrapでhashを再計算して定数時間照合する。 | 合格。保護鍵の新設、Browser露出、別の暗号方式の採用を必要としない。 |
-| 現行routerはOAuth開始・callbackだけを公開し、session bootstrap、logout、read/mutation guardは未実装である。 | `handler`が確定済みHTTP contractのsession・logout routeと、後続Featureで利用するread/mutation guardへ変換する。認可・CSRF・永続化の判定はusecase/portへ置く。 | 合格。未実装部分はTASK-001-05の対象であり、wire・副作用・失敗応答が定義済みである。 |
+- 管理者認可は、Googleで検証済みのメールとServer限定の許可メールの完全一致、および現在も有効な管理sessionだけで決まる。
+- control-planeを含む管理readはread guard、状態変更はmutation guardを必ず通る。mutation guardはsession、許可メール再照合、trusted Origin、CSRFを順に検査し、失敗時は後続業務操作を開始しない。
+- FEAT-001はGoogle OAuth/OIDC、OAuth transaction、管理session、CSRF、Browser→Backend HTTPと管理認証画面を所有する。device authorization、短命値、broker credential、broker監査、mTLS channelはFEAT-002および承認済みArchitecture Decisionの所有である。
+- 外部ChatGPT/Codex accountの識別子、本人照合結果、Google/Codex対応付け、`authorized_session_id`、`identity_link_verification`、90日保持は導入しない。Google login credential/sessionをCodex credentialへ転用しない。
 
 ## 項目別監査
 
-| 項目 | 結果 | 根拠・確認内容 |
+| 項目 | 判定 | 根拠・確認内容 |
 | --- | --- | --- |
-| DB schema・migration | 合格 | `database-schema.md`がtable、column、型、NULL、key、index、`001`/`002`の順序、適用記録、rollback、legacy session失効、保守削除を定義する。migration時の再ログインというL3影響はDEC-FEAT-004で承認済みである。 |
-| CSRF ciphertext + hash | 合格 | `session-contract.md`、callback／bootstrap operation、DB資料が、生成、seal、保存、open、hash再計算、定数時間比較、503 fail closed、平文非露出を一貫して定める。ciphertext不在を匿名成功やtoken再発行へ変換する余地はない。 |
-| HTTP・operation | 合格 | `http-contract.md`とoperation資料がbootstrap、logout、read guard、mutation guardのmethod、URI、入力、status、JSON、cookie、`no-store`、Origin/CSRF、業務・cookie副作用を定義する。logoutの匿名例外も共通guardと明示的に整合している。 |
-| transaction・競合・cleanup | 合格 | callbackのtransaction一回使用は短いtransaction、Google呼出しはその外、新session insertは別transactionとする。mutationのidle更新は業務更新と同一transaction、migrationのlegacy失効はDDL・version記録と同一transaction、保守失敗は認証許可の理由にしないことが定義済みである。 |
-| 設定・外部境界 | 合格 | `runtime-configuration.md`がcmd限定の読取り・起動時検証、保護鍵の注入、固定callback、trusted origin、10秒timeout・retryなし、通常CI/E2EのGoogle test doubleを定義する。実装者が公開・秘密値・運用責任を再決定する必要はない。 |
-| 画面・外部origin | 合格 | `screen-specification.md`はbootstrap tokenの実行時メモリ保持、401/403/503時の破棄・再取得・再試行、logout状態を定義する。管理資格を生成HTML隔離originへ流通させず、隔離origin結合検証をFEAT-005へ分離している。 |
-| 検証戦略 | 合格 | `test-strategy.md`はciphertext復号失敗・hash不一致、`002`の適用／rollback／legacy失効、新session保存、503不変性、Origin/CSRF、TLS loopback E2Eをunit、実PostgreSQL integration、HTTP、E2Eへ割り当てる。実Googleや実運用Secretを通常CIで用いない。 |
+| DB・migration | pass | `database-schema.md`がOAuth transactionと管理sessionの全table、column、型、NULL、constraint、index、migration順序、再適用防止、transaction rollback、既存session失効、保守削除を定義する。外部account識別子、本人照合、対応付け、90日保持のDDL・migrationはない。 |
+| HTTP / wire | pass | `http-contract.md`がOAuth開始・callback・session bootstrap・logoutのmethod、URI、入力、cookie、header、success/error status、JSON、redirect、no-storeを定義する。後続control-planeのread/mutation guardへのcookie・Origin・CSRF適用と401/403/503写像も一意であり、外部identityをwire fieldにしない。 |
+| 画面 | pass | `screen-specification.md`が管理初期化、ログイン、認証済み、障害の状態遷移、各operation対応、再試行、tokenの画面メモリ限定、アクセシビリティ、responsive、秘密値非表示を定義する。device authorization画面や外部accountの照合UIはFEAT-002へ残している。 |
+| operation・競合・cleanup | pass | `oauth-start.md`、`oauth-callback.md`、`admin-read-guard.md`、`admin-mutation-guard.md`、`admin-logout.md`は、OAuth transactionの置換無効化・条件付き一回消費、DB transaction境界、Google呼出しのtransaction外実行・retryなし、session作成失敗、logout冪等例外、CSRF/Origin失敗、fail-closedを定義する。管理状態変更成功時のidle期限更新を後続業務更新と同一transactionに含める契約もある。 |
+| 設定・秘密値 | pass | `runtime-configuration.md`はorigin、callback、Google client、許可メール、DB接続、保護鍵の所有、起動時検証、環境別制約、`cmd`限定の読取りとconstructor注入を定義する。固定Google `sub` allowlist、運用者role、外部account識別子、本人照合・対応付け設定を明示的に禁止する。 |
+| 外部境界 | pass | Google境界は固定callback、PKCE、OIDC検証、10秒timeout、retryなし、test double、失敗時の認可拒否まで定義される。FEAT-002 brokerへ至る前にFEAT-001 guardが失敗を終端するため、未認証・許可メール不一致・Origin/CSRF不正でbrokerを呼ばない実装が再設計なしに可能である。broker mTLS・credential・短命値の具体契約をFEAT-001へ混在させていない。 |
+| 検証 | pass | `test-strategy.md`がunit、PostgreSQL integration、HTTP、TLS loopback E2E、境界・構造テストの対象を分担する。guard拒否時のbroker非到達、外部identity・本人照合結果・対応付け情報を追加しないこと、秘密値の禁止先非露出を検証対象としている。fixtureは架空値だけを使う。 |
+| 承認済みDecisionとの整合 | pass | `DEC-ARCH-005`の許可メールによるcontrol-plane入口、`DEC-ARCH-006`のbroker隔離、`DEC-ARCH-008`の外部identity非収集・非保存・非照合・非対応付けを、FEAT-001は共通管理認可に限定して具体化する。撤回済み`DEC-ARCH-007`の`authorized_session_id`、`identity_link_verification`、90日保持を現行実装根拠から排除している。 |
 
-## 実装への委譲の検出
+## 実装への委譲の監査
 
-migration SQLの局所的な記述、Goのfile/package/symbol、port・test double・TLS証明書の具体的構成だけが実装へ委譲されている。これらは承認済みのDB、HTTP、security、設定、検証契約を変えない実装選択である。CSRF平文の扱い、legacy sessionの互換方針、migration原子性、認可・CSRF失敗時の外部応答・副作用、鍵の所有など、実装者が再設計すべき製品・公開・security・architecture判断は検出されなかった。
+実装へ残るのはpackage・file・symbol、port doubleなど局所的な構造選択だけである。認可条件、DB schema・migration、operation別wire、画面状態、設定、Google外部呼出し、失敗時のtransaction/cleanup、安全性、検証責務に「実装時に決める」L3/L4事項はない。
 
-## workflow整合に関する注意
+現行の旧Task、handoff、workflow stateの世代不整合は、利用者承認後のTask Breakdownで更新するPlanning成果物であり、更新済み詳細設計の実装準備性を差し戻す根拠にはしない。
 
-本レビュー時点の`documents/.ai/workflow/state.yaml`は`design_review`と`implementation_readiness_review`を`pending`、`pending_decisions`のDEC-FEAT-004を`pending_human_approval`としている一方、DEC-FEAT-004本文は2026-08-15に承認済みであり、`design-review.md`は`pass`である。また既存handoffには`implementation_ready`が先行記載されている。本レビューは設計契約の可否だけを判定する。stateとhandoffの正本整合はplanning-orchestratorが後続gateの完了に応じて更新する必要があり、実装者が補正してはならない。
+## 差し戻し事項
+
+なし。
 
 ## 総合判定
 
 **pass**
 
-承認済みDEC-FEAT-004を含め、DB/migration、CSRF ciphertextとhash、HTTP/operation、runtime configuration、test strategy、現行Backendへの接続が実装可能な粒度で定義されている。TASK-001-05の実装者は、新たなsecurity・公開契約・architecture判断を行わずに着手できる。
+FEAT-001は、許可メールと有効sessionによる管理認可を、外部ChatGPT/Codex accountの本人照合・対応付けを導入せずに実装できる。API、画面、設定、Google外部境界、PostgreSQL、transaction/cleanup、テストの契約が十分に固定され、撤回済みDEC-ARCH-007の契約は実装根拠から除外されている。
 
 ## 次ゲート
 
-利用者による更新後の詳細設計の明示承認。承認済みであれば、planning-orchestratorはworkflow stateとhandoffの整合を回復した上でtask-breakdown以降の正規手順へ進める。
+利用者による更新後詳細設計の承認は`state.yaml`に記録済みである。次は`task-breakdown`で最新詳細設計に対応する`tasks.md`と`implementation-handoff.yaml`を作り、workflow stateを整合させる。その後、handoffを根拠に実装開始可否を確認する。
