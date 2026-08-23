@@ -26,6 +26,9 @@ func (s *sessionRouterService) Bootstrap(context.Context, string) (usecaseauth.S
 func (*sessionRouterService) AuthorizeRead(context.Context, string) (usecaseauth.GuardDecision, error) {
 	return usecaseauth.GuardUnauthenticated, nil
 }
+func (*sessionRouterService) AuthorizeMutation(context.Context, usecaseauth.SessionInput) (usecaseauth.GuardDecision, error) {
+	return usecaseauth.GuardUnauthenticated, nil
+}
 func (s *sessionRouterService) Logout(_ context.Context, input usecaseauth.SessionInput) (usecaseauth.GuardDecision, error) {
 	s.logoutInput = input
 

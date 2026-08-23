@@ -4,40 +4,31 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
-	"os"
-	"syscall"
 
 	"github.com/yukihito-jokyu/topic2html/backend/repository/codex"
 )
 
-var (
-	dialBroker    = (&net.Dialer{}).DialContext
-	socketOwnerID = func(info os.FileInfo) uint32 { return info.Sys().(*syscall.Stat_t).Uid }
-	serverUserID  = os.Geteuid
-)
+var dialBroker = defaultDialBroker
 
-func brokerVerifier() func(context.Context, string) error {
+func defaultDialBroker(ctx context.Context, endpoint string, config *tls.Config) (net.Conn, error) {
+	return (&tls.Dialer{NetDialer: &net.Dialer{}, Config: config}).DialContext(ctx, "tcp", endpoint)
+}
+
+func brokerVerifier() func(context.Context, codex.ClientConfig) error {
 	return verifyBrokerEndpoint
 }
 
-func verifyBrokerEndpoint(ctx context.Context, endpoint string) error {
-	broker, err := codex.NewClient(endpoint)
+func verifyBrokerEndpoint(ctx context.Context, configuration codex.ClientConfig) error {
+	broker, err := codex.NewClient(configuration)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(broker.Endpoint())
-	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0660 {
-		return errors.New("broker endpoint permissions are unsafe")
-	}
-	ownerID := socketOwnerID(info)
-	if int(ownerID) == serverUserID() {
-		return errors.New("broker endpoint owner is unsafe")
-	}
-	connection, err := dialBroker(ctx, "unix", broker.Endpoint())
+	connection, err := dialBroker(ctx, broker.Endpoint(), broker.TLSConfig())
 	if err != nil {
-		return err
+		return errors.New("broker mTLS verification failed")
 	}
 
 	return connection.Close()

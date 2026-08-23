@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/yukihito-jokyu/topic2html/backend/repository/codex"
 	"github.com/yukihito-jokyu/topic2html/backend/repository/google"
 )
 
@@ -20,6 +22,43 @@ func TestLoadConfig(t *testing.T) {
 			name:    "valid",
 			lookup:  lookup(validEnvironment()),
 			wantURI: "https://admin.example.test/auth/google/callback",
+		},
+		{
+			name: "container backend address",
+			configure: func(env map[string]string) {
+				env["TOPIC2HTML_HTTP_ADDRESS"] = "0.0.0.0:8080"
+			},
+			wantURI: "https://admin.example.test/auth/google/callback",
+		},
+		{
+			name: "container HTTPS backend address",
+			configure: func(env map[string]string) {
+				env["TOPIC2HTML_HTTP_ADDRESS"] = "0.0.0.0:8443"
+			},
+			wantURI: "https://admin.example.test/auth/google/callback",
+		},
+		{
+			name: "HTTPS static trusted app runtime",
+			configure: func(env map[string]string) {
+				env["TOPIC2HTML_STATIC_ASSET_DIRECTORY"] = "/srv/topic2html/admin"
+				env["TOPIC2HTML_TLS_CERTIFICATE_REF"] = "/run/tls/certificate.pem"
+				env["TOPIC2HTML_TLS_PRIVATE_KEY_REF"] = "/run/tls/private-key.pem"
+			},
+			wantURI: "https://admin.example.test/auth/google/callback",
+		},
+		{
+			name: "incomplete trusted app runtime",
+			configure: func(env map[string]string) {
+				env["TOPIC2HTML_STATIC_ASSET_DIRECTORY"] = "/srv/topic2html/admin"
+			},
+			wantError: true,
+		},
+		{
+			name: "invalid HTTP address",
+			configure: func(env map[string]string) {
+				env["TOPIC2HTML_HTTP_ADDRESS"] = "0.0.0.0:9090"
+			},
+			wantError: true,
 		},
 		{
 			name: "loopback E2E discovery endpoint",
@@ -70,6 +109,33 @@ func TestLoadConfig(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name:      "missing broker identity",
+			configure: func(env map[string]string) { delete(env, "BROKER_SERVER_IDENTITY") },
+			wantError: true,
+		},
+		{
+			name: "invalid broker identity",
+			configure: func(env map[string]string) {
+				env["BROKER_SERVER_IDENTITY"] = "other-broker"
+			},
+			wantError: true,
+		},
+		{
+			name:      "missing backend certificate reference",
+			configure: func(env map[string]string) { delete(env, "BACKEND_CLIENT_CERTIFICATE_REF") },
+			wantError: true,
+		},
+		{
+			name:      "missing backend private key reference",
+			configure: func(env map[string]string) { delete(env, "BACKEND_CLIENT_PRIVATE_KEY_REF") },
+			wantError: true,
+		},
+		{
+			name:      "missing broker trust CA reference",
+			configure: func(env map[string]string) { delete(env, "BROKER_SERVER_TRUST_CA_REF") },
+			wantError: true,
+		},
+		{
 			name: "non unix broker endpoint",
 			configure: func(env map[string]string) {
 				env["TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT"] = "tcp://127.0.0.1:8080"
@@ -111,13 +177,56 @@ func TestLoadConfig(t *testing.T) {
 			if (err != nil) != tt.wantError {
 				t.Fatalf("loadConfig() error = %v, wantError %t", err, tt.wantError)
 			}
+			if tt.wantError && configurationKey(err) == "" {
+				t.Fatal("configuration error does not identify a key")
+			}
 			if !tt.wantError && cfg.OAuthCallbackURI != tt.wantURI {
 				t.Errorf("OAuthCallbackURI = %q, want %q", cfg.OAuthCallbackURI, tt.wantURI)
+			}
+			if !tt.wantError && tt.name == "container backend address" && cfg.HTTPAddress != "0.0.0.0:8080" {
+				t.Fatalf("HTTPAddress = %q", cfg.HTTPAddress)
+			}
+			if !tt.wantError && tt.name == "container HTTPS backend address" && cfg.HTTPAddress != "0.0.0.0:8443" {
+				t.Fatalf("HTTPAddress = %q", cfg.HTTPAddress)
+			}
+			if !tt.wantError && tt.name == "HTTPS static trusted app runtime" && (cfg.StaticAssetDirectory != "/srv/topic2html/admin" || cfg.TLSCertificateRef != "/run/tls/certificate.pem" || cfg.TLSPrivateKeyRef != "/run/tls/private-key.pem") {
+				t.Fatalf("trusted app runtime config=%+v", cfg)
 			}
 			if !tt.wantError && tt.configure == nil && cfg.GoogleDiscoveryEndpoint != google.DefaultDiscoveryEndpoint {
 				t.Errorf("GoogleDiscoveryEndpoint = %q, want %q", cfg.GoogleDiscoveryEndpoint, google.DefaultDiscoveryEndpoint)
 			}
 		})
+	}
+}
+
+func TestTrustedAppRuntime(t *testing.T) {
+	t.Parallel()
+	for _, testCase := range []struct {
+		name      string
+		values    map[string]string
+		wantError bool
+	}{
+		{name: "not configured", values: map[string]string{}},
+		{name: "configured", values: map[string]string{"TOPIC2HTML_STATIC_ASSET_DIRECTORY": "/assets", "TOPIC2HTML_TLS_CERTIFICATE_REF": "/certificate", "TOPIC2HTML_TLS_PRIVATE_KEY_REF": "/key"}},
+		{name: "blank asset directory", values: map[string]string{"TOPIC2HTML_STATIC_ASSET_DIRECTORY": " ", "TOPIC2HTML_TLS_CERTIFICATE_REF": "/certificate", "TOPIC2HTML_TLS_PRIVATE_KEY_REF": "/key"}, wantError: true},
+		{name: "blank certificate", values: map[string]string{"TOPIC2HTML_STATIC_ASSET_DIRECTORY": "/assets", "TOPIC2HTML_TLS_CERTIFICATE_REF": " ", "TOPIC2HTML_TLS_PRIVATE_KEY_REF": "/key"}, wantError: true},
+		{name: "blank private key", values: map[string]string{"TOPIC2HTML_STATIC_ASSET_DIRECTORY": "/assets", "TOPIC2HTML_TLS_CERTIFICATE_REF": "/certificate", "TOPIC2HTML_TLS_PRIVATE_KEY_REF": " "}, wantError: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, _, _, err := trustedAppRuntime(lookup(testCase.values))
+			if (err != nil) != testCase.wantError {
+				t.Fatalf("error=%v wantError=%t", err, testCase.wantError)
+			}
+		})
+	}
+}
+
+func TestConfigurationKey(t *testing.T) {
+	if got := configurationKey(invalidConfiguration("TOPIC2HTML_GOOGLE_CLIENT_ID")); got != "TOPIC2HTML_GOOGLE_CLIENT_ID" {
+		t.Fatalf("configurationKey() = %q", got)
+	}
+	if got := configurationKey(errors.New("unsafe detail")); got != "TOPIC2HTML_CONFIGURATION" {
+		t.Fatalf("configurationKey() fallback = %q", got)
 	}
 }
 
@@ -437,7 +546,7 @@ func TestPostgresURL(t *testing.T) {
 	}
 }
 
-func TestPrivateUnixEndpoint(t *testing.T) {
+func TestInternalBrokerEndpoint(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
@@ -445,24 +554,24 @@ func TestPrivateUnixEndpoint(t *testing.T) {
 		wantError bool
 	}{
 		{
-			name:  "absolute socket",
-			value: "unix:///var/run/topic2html/broker.sock",
+			name:  "internal DNS endpoint",
+			value: "broker:8443",
 		},
 		{
-			name:      "network endpoint",
-			value:     "tcp://127.0.0.1:8080",
+			name:      "loopback endpoint",
+			value:     "127.0.0.1:8080",
 			wantError: true,
 		},
 		{
-			name:      "relative socket",
-			value:     "unix://broker.sock",
+			name:      "missing port",
+			value:     "broker",
 			wantError: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := privateUnixEndpoint(tt.value); (err != nil) != tt.wantError {
-				t.Errorf("privateUnixEndpoint(%q) error = %v, wantError %t", tt.value, err, tt.wantError)
+			if _, err := codex.InternalTCPEndpoint(tt.value); (err != nil) != tt.wantError {
+				t.Errorf("InternalTCPEndpoint(%q) error = %v, wantError %t", tt.value, err, tt.wantError)
 			}
 		})
 	}
@@ -477,7 +586,11 @@ func validEnvironment() map[string]string {
 		"TOPIC2HTML_ALLOWED_EMAIL":                   "admin@example.test",
 		"TOPIC2HTML_DATABASE_URL":                    "postgres://app:password@db.example.test:5432/topic2html",
 		"TOPIC2HTML_PROTECTION_KEY":                  "test-protection-key",
-		"TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT": "unix:///var/run/topic2html/broker.sock",
+		"TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT": "broker:8443",
+		"BROKER_SERVER_IDENTITY":                     codex.BrokerServerIdentity,
+		"BACKEND_CLIENT_CERTIFICATE_REF":             "/run/secrets/backend-client-cert",
+		"BACKEND_CLIENT_PRIVATE_KEY_REF":             "/run/secrets/backend-client-key",
+		"BROKER_SERVER_TRUST_CA_REF":                 "/run/secrets/broker-server-ca",
 	}
 }
 

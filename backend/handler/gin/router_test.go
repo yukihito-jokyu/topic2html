@@ -28,6 +28,9 @@ func (noOpAdminSessionService) Bootstrap(context.Context, string) (usecaseauth.S
 func (noOpAdminSessionService) AuthorizeRead(context.Context, string) (usecaseauth.GuardDecision, error) {
 	return usecaseauth.GuardUnauthenticated, nil
 }
+func (noOpAdminSessionService) AuthorizeMutation(context.Context, usecaseauth.SessionInput) (usecaseauth.GuardDecision, error) {
+	return usecaseauth.GuardUnauthenticated, nil
+}
 func (noOpAdminSessionService) Logout(context.Context, usecaseauth.SessionInput) (usecaseauth.GuardDecision, error) {
 	return usecaseauth.GuardUnauthenticated, nil
 }

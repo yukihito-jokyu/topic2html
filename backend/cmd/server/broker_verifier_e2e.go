@@ -4,6 +4,8 @@ package main
 
 import "context"
 
-func brokerVerifier() func(context.Context, string) error {
-	return func(context.Context, string) error { return nil }
+import "github.com/yukihito-jokyu/topic2html/backend/repository/codex"
+
+func brokerVerifier() func(context.Context, codex.ClientConfig) error {
+	return func(context.Context, codex.ClientConfig) error { return nil }
 }
