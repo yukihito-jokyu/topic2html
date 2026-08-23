@@ -1,0 +1,148 @@
+services:
+  tls-init:
+    build:
+      context: .
+      dockerfile: docker/conformance-secrets/Dockerfile
+    platform: linux/arm64
+    network_mode: none
+    volumes:
+      - conformance-backend-tls:/out/backend
+      - conformance-broker-tls:/out/broker
+
+  postgres:
+    image: postgres:16-alpine
+    platform: linux/arm64
+    environment:
+      POSTGRES_DB: topic2html
+      POSTGRES_USER: topic2html
+      POSTGRES_PASSWORD: ${TOPIC2HTML_CONFORMANCE_POSTGRES_PASSWORD:?required}
+    networks: [application]
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+    volumes:
+      - conformance-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U topic2html -d topic2html"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    platform: linux/arm64
+    entrypoint: ["/topic2html-migrate"]
+    environment:
+      TOPIC2HTML_DATABASE_URL: postgres://topic2html:${TOPIC2HTML_CONFORMANCE_POSTGRES_PASSWORD}@postgres:5432/topic2html?sslmode=disable
+    networks: [application]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    platform: linux/arm64
+    environment:
+      TOPIC2HTML_HTTP_ADDRESS: 0.0.0.0:8443
+      TOPIC2HTML_STATIC_ASSET_DIRECTORY: /srv/topic2html/admin
+      TOPIC2HTML_TLS_CERTIFICATE_REF: /run/conformance-tls/trusted-app-cert.pem
+      TOPIC2HTML_TLS_PRIVATE_KEY_REF: /run/conformance-tls/trusted-app-key.pem
+
+      TOPIC2HTML_TRUSTED_APP_ORIGIN: ${TOPIC2HTML_CONFORMANCE_ORIGIN:?required}
+      TOPIC2HTML_GOOGLE_CLIENT_ID: ${TOPIC2HTML_GOOGLE_CLIENT_ID:?required}
+      TOPIC2HTML_GOOGLE_CLIENT_SECRET: ${TOPIC2HTML_GOOGLE_CLIENT_SECRET:?required}
+      TOPIC2HTML_ALLOWED_EMAIL: ${TOPIC2HTML_ALLOWED_EMAIL:?required}
+      TOPIC2HTML_DATABASE_URL: postgres://topic2html:${TOPIC2HTML_CONFORMANCE_POSTGRES_PASSWORD}@postgres:5432/topic2html?sslmode=disable
+      TOPIC2HTML_PROTECTION_KEY: ${TOPIC2HTML_CONFORMANCE_PROTECTION_KEY:?required}
+      TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT: broker:8443
+      BROKER_SERVER_IDENTITY: topic2html-broker
+      BACKEND_CLIENT_CERTIFICATE_REF: /run/conformance-tls/backend-client-cert.pem
+      BACKEND_CLIENT_PRIVATE_KEY_REF: /run/conformance-tls/backend-client-key.pem
+      BROKER_SERVER_TRUST_CA_REF: /run/conformance-tls/broker-server-ca.pem
+    networks: [application, broker]
+    ports:
+      - 127.0.0.1:5173:8443
+    volumes:
+      - conformance-backend-tls:/run/conformance-tls:ro
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+      broker:
+        condition: service_started
+
+  broker-volume-init:
+    build:
+      context: .
+      dockerfile: docker/broker/Dockerfile
+      args:
+        TARGETOS: linux
+        TARGETARCH: arm64
+    platform: linux/arm64
+    network_mode: none
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        chown broker:broker /var/lib/topic2html/codex
+        chmod 0700 /var/lib/topic2html/codex
+    volumes:
+      - conformance-codex-credential:/var/lib/topic2html/codex
+
+  broker:
+    build:
+      context: .
+      dockerfile: docker/broker/Dockerfile
+      args:
+        TARGETOS: linux
+        TARGETARCH: arm64
+    platform: linux/arm64
+    user: "broker:broker"
+    environment:
+      BROKER_ENDPOINT: :8443
+      BROKER_SERVER_CERTIFICATE_REF: /run/conformance-tls/broker-server-cert.pem
+      BROKER_SERVER_PRIVATE_KEY_REF: /run/conformance-tls/broker-server-key.pem
+      BACKEND_CLIENT_TRUST_CA_REF: /run/conformance-tls/backend-client-ca.pem
+      TOPIC2HTML_CODEX_APP_SERVER_EXECUTABLE: /usr/local/bin/codex
+      TOPIC2HTML_CODEX_APP_SERVER_WORKDIR: /var/lib/topic2html/work
+      TOPIC2HTML_CODEX_HOME: /var/lib/topic2html/codex
+    networks: [broker, broker-egress]
+    volumes:
+      - conformance-codex-credential:/var/lib/topic2html/codex
+      - conformance-broker-tls:/run/conformance-tls:ro
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+      broker-volume-init:
+        condition: service_completed_successfully
+
+  codex-egress-proxy:
+    build:
+      context: .
+      dockerfile: docker/broker/Dockerfile
+      args:
+        TARGETOS: linux
+        TARGETARCH: arm64
+    platform: linux/arm64
+    entrypoint: ["/usr/local/bin/topic2html-egress-proxy"]
+    networks: [broker-egress, egress]
+
+networks:
+  application: {}
+  broker:
+    internal: true
+  broker-egress:
+    internal: true
+  egress: {}
+
+volumes:
+  conformance-postgres: {}
+  conformance-codex-credential: {}
+  conformance-backend-tls: {}
+  conformance-broker-tls: {}

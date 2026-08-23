@@ -9,3 +9,4 @@ test-results/
 debug-storybook.log
 .env
 .certs/
+.topic2html-conformance.*

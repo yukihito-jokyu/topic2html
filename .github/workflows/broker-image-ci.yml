@@ -1,0 +1,33 @@
+name: Broker Image CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "docker/broker/**"
+      - ".dockerignore"
+      - "scripts/verify-broker-image.sh"
+      - "Taskfile.yml"
+      - ".github/workflows/broker-image-ci.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "docker/broker/**"
+      - ".dockerignore"
+      - "scripts/verify-broker-image.sh"
+      - "Taskfile.yml"
+      - ".github/workflows/broker-image-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: 固定Codex CLIを含むbroker imageを検証
+        run: bash scripts/verify-broker-image.sh

@@ -1,0 +1,86 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    environment:
+      TOPIC2HTML_HTTP_ADDRESS: 0.0.0.0:8443
+      TOPIC2HTML_STATIC_ASSET_DIRECTORY: /srv/topic2html/admin
+      TOPIC2HTML_TLS_CERTIFICATE_REF: /run/secrets/trusted-app-certificate
+      TOPIC2HTML_TLS_PRIVATE_KEY_REF: /run/secrets/trusted-app-private-key
+      TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT: broker:8443
+      BROKER_SERVER_IDENTITY: topic2html-broker
+      BACKEND_CLIENT_CERTIFICATE_REF: /run/secrets/backend-client-certificate
+      BACKEND_CLIENT_PRIVATE_KEY_REF: /run/secrets/backend-client-private-key
+      BROKER_SERVER_TRUST_CA_REF: /run/secrets/broker-server-trust-ca
+    networks: [app, broker]
+    ports:
+      - 127.0.0.1:5173:8443
+    secrets:
+      - backend-client-certificate
+      - backend-client-private-key
+      - broker-server-trust-ca
+      - trusted-app-certificate
+      - trusted-app-private-key
+
+  broker:
+    build:
+      context: .
+      dockerfile: docker/broker/Dockerfile
+      args:
+        TARGETOS: linux
+        TARGETARCH: arm64
+    environment:
+      BROKER_ENDPOINT: :8443
+      BROKER_SERVER_CERTIFICATE_REF: /run/secrets/broker-server-certificate
+      BROKER_SERVER_PRIVATE_KEY_REF: /run/secrets/broker-server-private-key
+      BACKEND_CLIENT_TRUST_CA_REF: /run/secrets/backend-client-trust-ca
+      TOPIC2HTML_CODEX_APP_SERVER_EXECUTABLE: /usr/local/bin/codex
+      TOPIC2HTML_CODEX_APP_SERVER_WORKDIR: /var/lib/topic2html/work
+      TOPIC2HTML_CODEX_HOME: /var/lib/topic2html/codex
+    networks: [broker, broker-egress]
+    volumes:
+      - codex-credential:/var/lib/topic2html/codex
+    secrets:
+      - broker-server-certificate
+      - broker-server-private-key
+      - backend-client-trust-ca
+
+  codex-egress-proxy:
+    build:
+      context: .
+      dockerfile: docker/broker/Dockerfile
+      args:
+        TARGETOS: linux
+        TARGETARCH: arm64
+    entrypoint: ["/usr/local/bin/topic2html-egress-proxy"]
+    networks: [broker-egress, egress]
+
+networks:
+  app: {}
+  broker:
+    internal: true
+  broker-egress:
+    internal: true
+  egress: {}
+
+volumes:
+  codex-credential: {}
+
+secrets:
+  backend-client-certificate:
+    external: true
+  backend-client-private-key:
+    external: true
+  broker-server-trust-ca:
+    external: true
+  trusted-app-certificate:
+    external: true
+  trusted-app-private-key:
+    external: true
+  broker-server-certificate:
+    external: true
+  broker-server-private-key:
+    external: true
+  backend-client-trust-ca:
+    external: true
