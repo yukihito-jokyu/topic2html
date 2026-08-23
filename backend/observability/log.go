@@ -40,7 +40,11 @@ func (l *Logger) Info(ctx context.Context, event string) {
 
 // Errorはアプリケーションエラーの安全な分類コードだけを記録します。
 func (l *Logger) Error(ctx context.Context, event string, err error) {
-	l.logger.ErrorContext(ctx, event, slog.String("error_code", apperr.CodeOf(err).String()))
+	attributes := []slog.Attr{slog.String("error_code", apperr.CodeOf(err).String())}
+	if key, ok := apperr.ConfigurationKey(err); ok {
+		attributes = append(attributes, slog.String("configuration_key", key))
+	}
+	l.logger.LogAttrs(ctx, slog.LevelError, event, attributes...)
 }
 
 // RequestCompletedはquery、header、cookie、bodyを出力せずHTTP結果を記録します。

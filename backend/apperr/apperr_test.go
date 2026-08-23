@@ -47,3 +47,13 @@ func TestCodeOf(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigurationKey(t *testing.T) {
+	key, ok := ConfigurationKey(NewInvalidConfiguration("TOPIC2HTML_GOOGLE_CLIENT_SECRET"))
+	if !ok || key != "TOPIC2HTML_GOOGLE_CLIENT_SECRET" {
+		t.Fatalf("ConfigurationKey() = %q, %t", key, ok)
+	}
+	if _, ok := ConfigurationKey(New(CodeInvalidConfiguration)); ok {
+		t.Fatal("ConfigurationKey() returned a key without a safe diagnostic")
+	}
+}

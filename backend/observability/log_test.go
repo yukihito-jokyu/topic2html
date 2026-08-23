@@ -14,6 +14,7 @@ func TestLoggerWritesSafeStructuredFields(t *testing.T) {
 	logger := NewLogger(&output)
 	logger.Info(context.Background(), "oauth.started")
 	logger.Error(context.Background(), "oauth.failed", apperr.New(apperr.CodeRejected))
+	logger.Error(context.Background(), "server.start.failed", apperr.NewInvalidConfiguration("TOPIC2HTML_GOOGLE_CLIENT_SECRET"))
 	logger.Error(context.Background(), "store.failed", errors.New("password=secret"))
 	logger.RequestCompleted(context.Background(), "POST", "/admin/auth/google/start", 303)
 	got := output.String()
@@ -22,6 +23,8 @@ func TestLoggerWritesSafeStructuredFields(t *testing.T) {
 		"oauth.failed",
 		"rejected",
 		"unavailable",
+		"configuration_key",
+		"TOPIC2HTML_GOOGLE_CLIENT_SECRET",
 		"http.request.completed",
 		"/admin/auth/google/start",
 	} {

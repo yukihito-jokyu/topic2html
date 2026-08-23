@@ -16,7 +16,8 @@ const (
 
 // Errorは原因の詳細を保持・出力しない分類済みエラーです。
 type Error struct {
-	code Code
+	code             Code
+	configurationKey string
 }
 
 func (e *Error) Error() string {
@@ -30,6 +31,14 @@ func New(code Code) error {
 	}
 }
 
+// NewInvalidConfiguration は値を含まない設定キーだけを起動ログへ渡す。
+func NewInvalidConfiguration(key string) error {
+	return &Error{
+		code:             CodeInvalidConfiguration,
+		configurationKey: key,
+	}
+}
+
 // CodeOfはエラーの安全な分類コードを返します。
 func CodeOf(err error) Code {
 	var appError *Error
@@ -38,6 +47,16 @@ func CodeOf(err error) Code {
 	}
 
 	return CodeUnavailable
+}
+
+// ConfigurationKey は設定失敗時の安全なキー名だけを返す。
+func ConfigurationKey(err error) (string, bool) {
+	var appError *Error
+	if !errors.As(err, &appError) || appError.code != CodeInvalidConfiguration || appError.configurationKey == "" {
+		return "", false
+	}
+
+	return appError.configurationKey, true
 }
 
 // Stringは固定された安全な分類名を返します。
