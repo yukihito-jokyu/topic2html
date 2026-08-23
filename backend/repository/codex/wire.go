@@ -92,6 +92,34 @@ func RunWire(ctx context.Context, writer io.WriteCloser, reader io.Reader, versi
 	}
 }
 
+// RunReadinessWire は認証状態を伴う initialize 応答だけを検証し、生成 thread を開始しません。
+func RunReadinessWire(ctx context.Context, writer io.WriteCloser, reader io.Reader, version string) bool {
+	defer writer.Close()
+	encoder, decoder := json.NewEncoder(writer), json.NewDecoder(bufio.NewReader(reader))
+	if !writeRequest(encoder, 1, "initialize", map[string]any{
+		"clientInfo": map[string]string{
+			"name":    "topic2html-server",
+			"version": version,
+		},
+	}) {
+		return false
+	}
+	_, ok := response(decoder, 1, nil)
+	if !ok {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	default:
+	}
+
+	return encoder.Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "initialized",
+	}) == nil
+}
+
 type wireState struct {
 	threadID  string
 	turnID    string
