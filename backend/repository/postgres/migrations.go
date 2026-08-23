@@ -12,6 +12,7 @@ import (
 const AdminAuthSchemaMigration = "001_admin_auth_schema"
 const AdminSessionCSRFCiphertextMigration = "002_admin_session_csrf_ciphertext"
 const GenerationRequestSchemaMigration = "003_generation_request_schema"
+const CodexAuthenticationAuditSchemaMigration = "004_codex_authentication_audit_schema"
 
 //go:embed migrations/001_admin_auth_schema.sql
 var adminAuthSchemaDDL string
@@ -21,6 +22,9 @@ var adminSessionCSRFCiphertextDDL string
 
 //go:embed migrations/003_generation_request_schema.sql
 var generationRequestSchemaDDL string
+
+//go:embed migrations/004_codex_authentication_audit_schema.sql
+var codexAuthenticationAuditSchemaDDL string
 
 // ApplyAdminAuthSchemaはmigrationを一つの明示transactionで冪等に適用します。
 func ApplyAdminAuthSchema(ctx context.Context, database *pgxpool.Pool) error {
@@ -48,6 +52,10 @@ func applyMigrations(ctx context.Context, database pool) error {
 		{
 			version: GenerationRequestSchemaMigration,
 			ddl:     generationRequestSchemaDDL,
+		},
+		{
+			version: CodexAuthenticationAuditSchemaMigration,
+			ddl:     codexAuthenticationAuditSchemaDDL,
 		},
 	} {
 		if err := applyMigrationWithDDL(ctx, database, migration.version, migration.ddl); err != nil {

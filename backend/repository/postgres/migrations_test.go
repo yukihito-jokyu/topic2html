@@ -81,16 +81,16 @@ func TestApplyMigrations(t *testing.T) {
 			name: "all migrations apply",
 			pool: fakePool{
 				transaction: &fakeTx{
-					rows: []error{pgx.ErrNoRows, pgx.ErrNoRows},
+					rows: []error{pgx.ErrNoRows, pgx.ErrNoRows, pgx.ErrNoRows, pgx.ErrNoRows},
 				},
 			},
 		},
 		{
-			name: "second migration fails",
+			name: "fourth migration DDL fails",
 			pool: fakePool{
 				transaction: &fakeTx{
-					rows: []error{pgx.ErrNoRows, pgx.ErrNoRows},
-					exec: []error{nil, nil, nil, nil, errors.New("boom")},
+					rows: []error{pgx.ErrNoRows, pgx.ErrNoRows, pgx.ErrNoRows, pgx.ErrNoRows},
+					exec: []error{nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, errors.New("boom")},
 				},
 			},
 			wantError: true,
