@@ -1,110 +1,198 @@
 # FEAT-002 実装タスク — 解説HTMLの生成と失敗復旧
 
-## Task一覧
-
-| ID | タイトル | 論理領域 | 依存 |
-| --- | --- | --- | --- |
-| TASK-002-01 | 生成要求のmigration・永続化基盤を実装・検証する | migration・生成記録永続化 | FEAT-001の実装完了 |
-| TASK-002-02 | Codex execution broker・app-server adapter基盤を実装・検証する | 外部生成境界 | FEAT-001のServer composition基盤 |
-| TASK-002-03 | `POST /admin/generation-requests` をend-to-endで実装・検証する | 生成制御・管理mutation・画面送信 | TASK-002-01、TASK-002-02、FEAT-001の管理mutation guard |
-| TASK-002-04 | `GET /admin/generation-requests/{id}` をend-to-endで実装・検証する | 要求記録読取り・管理read・画面再表示 | TASK-002-01、TASK-002-03、FEAT-001の管理read guard |
-
 ## 分割方針
 
-`POST /admin/generation-requests` と `GET /admin/generation-requests/{id}` は、それぞれ入力から出力、画面、HTTP検証までを一つのAPI Taskに完結させる。handler、usecase、repository、画面、HTTP testなどの技術層で同一APIを分割しない。
+生成、認証・実行境界、管理operation、隔離環境での完了確認を、単独で受入れ確認できる論理変更単位へ分ける。同じHTTP operation固有の入力・出力・状態変更・失敗処理・検証は一つのTaskに閉じる。ファイル、symbol、framework API、library選択は実装領域に委譲する。
 
-一方、migration・生成記録永続化とCodex app-server adapterは、個別APIの入力・出力を実装しない再利用可能な横断基盤として独立Taskに戻す。前者はPOST/GETの共通データ契約、後者は将来の生成operationにも再利用する外部境界を提供する。POST Taskは両基盤へ依存し、POST固有の生成制御・HTML検証・入力/出力・画面/HTTP検証を一体で実装する。GET Taskは永続化基盤とPOSTの結果導線へ依存し、GET固有の読取り・入力/出力・画面/HTTP検証を一体で実装する。
+| ID | タイトル | 論理領域 | 依存 | Issue状態・参照 |
+| --- | --- | --- | --- | --- |
+| TASK-002-01 | 生成記録と最小認証監査を永続化する | persistence | TASK-001-03 | completed・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-002-02 | broker実行境界と相互TLS配備を提供する | deployment/security | TASK-001-01 | completed・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-002-03 | brokerの三つのplaneと実行状態を提供する | external integration/security | TASK-002-02 | completed・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-002-04 | 管理者Codex認証operationを提供する | control-plane/presentation | TASK-002-01、TASK-002-03、TASK-001-05 | completed・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-002-05 | 生成要求の作成operationを提供する | generation/presentation | TASK-002-01、TASK-002-03、TASK-001-05 | completed・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-002-06 | 生成要求の取得operationを提供する | generation/presentation | TASK-002-01、TASK-002-03、TASK-001-05 | created・[#106](https://github.com/yukihito-jokyu/topic2html/issues/106) |
+| TASK-002-07 | 安全な生成可否確認operationを提供する | availability/presentation | TASK-002-03、TASK-001-05 | creation_required・null |
+| TASK-002-09 | broker限定egress proxyを提供する | deployment/security | TASK-002-02、TASK-002-03、TASK-002-04 | created・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
+| TASK-002-08 | 隔離環境で実装完了条件を確認する | conformance | TASK-002-01、TASK-002-02、TASK-002-03、TASK-002-04、TASK-002-05、TASK-002-09 | created・[#105](https://github.com/yukihito-jokyu/topic2html/issues/105) |
 
-## TASK-002-01 生成要求のmigration・永続化基盤を実装・検証する
+既存Issue #105はFEAT-001のTASK-001-01〜05とTASK-002-01、02、03、04、05、08、09を同一bundleとして追跡する。TASK-001-01〜05、TASK-002-01〜05の完了記録を維持する。TASK-002-09は承認済みDEC-FEAT-010選択肢Aのproxy実装を追跡し、TASK-002-08はその完了後に実subscription conformanceを実施する。TASK-002-08は、Apple Silicon Mac上でnativeに実行する`linux/arm64` broker imageの検証と隔離された実subscription conformanceを#105の完了条件とする。既存Issue #106はGET専用のTASK-002-06を追跡し、#105の完了後に開始する。TASK-002-07は#105の実装bundleに含めず、別の明示承認まで作成しない。#105はTASK-002-09およびTASK-002-08が未完了のため未完了である。
 
-**目的:** 生成要求、admit済み試行履歴、形式合格済みHTML候補、ならびにattempt付き／request-onlyの二形態のT4終端を、安全なtransaction・rollback・不変性を持つ共通の永続化契約として提供する。
+## TASK-002-01 生成記録と最小認証監査を永続化する
 
-**関連要件:** REQ-005、REQ-007〜014、BR-003〜005、BR-016、CON-003、CON-004
+**目的:** 生成request、試行履歴、不変candidate、および外部account・管理session・個人識別子を含まない認証操作監査を、承認済みtransaction・migration契約で記録する。
 
-**作業内容:** migration `003`、生成要求・admit済みattempt・candidateの永続化契約、T1〜T4 transaction、attempt付きT4とrequest-only T4、読取りaccess map、候補不変性を[DB schema](design/database-schema.md)とoperation資料に従って実現する。POST/GETのHTTP handler、画面、Codex呼出し、admission状態の判断、生成制御は含めない。
-
-**受け入れ基準:**
-
-- migration `003`、`generation_requests`、`generation_attempts`、`generated_html_candidates`、制約、index、候補不変triggerが[DB schema](design/database-schema.md)に一致する。migrationはtransactionで適用され、失敗時に全変更をrollbackする。
-- T1は管理sessionのidle期限更新と`running` request、T2は1〜3回目のadmit済み失敗attempt、T3は成功attempt・candidate・成功requestを確定する。T4は4回目またはshutdown中断のadmit済みattemptをfailed attemptとrequestで終端する形態と、`shutdown_rejected`時に新しいattemptを作らずrequestだけを終端する形態を、設計どおりのtransactionで確定する。外部I/O中にDB transactionを保持しない。
-- T1後の書込み失敗では後続状態を作らず、T1失敗時は外部呼出しを開始できない。T2〜T4の書込み失敗時は候補または後続attemptを追加せず、T4のattempt付き／request-onlyのいずれでもrollback後はrequestを`running`のまま残し、新しいfailed attemptを作らない。
-- `(generation_request_id, attempt_number)`の一意性、admit済みattempt番号1〜4、request・attemptの状態整合、request-only T4が既存履歴を変えず0〜3件のattemptを許容すること、candidateの1対0..1、候補HTML非空、候補のUPDATE/DELETE拒否、request/attempt/candidateのread-only取得が設計どおりに検証される。
-- 実PostgreSQL integrationでmigration、制約、index、不変trigger、T1〜T4の二形態、rollback、read access mapを検証する。候補HTML、未検証出力、Codex内部ID・詳細errorをGET用metadata以外の読取り結果へ出さない。
-
-**依存:** FEAT-001が提供するPostgreSQL migration runner、管理session、Server compositionと設定注入基盤。
-
-**対象外・注記:** POST/GETの入力検証・HTTP応答・画面、Codex app-server呼出し、HTML妥当性判定、生成再試行のorchestrationは対象外である。合格候補の採用、version/content/公開状態、VersionSourceの実装はFEAT-003が所有する。
-
-## TASK-002-02 Codex execution broker・app-server adapter基盤を実装・検証する
-
-**目的:** Go Serverの秘密環境から分離したexecution brokerとprivate local IPCを介し、admission、各attemptのCodex app-server process group、および安全な実行結果だけを管理・返却する外部境界を提供する。
-
-**関連要件:** REQ-004、REQ-009、REQ-010、BR-002、BR-016、NFR-003〜006、CON-001、CON-004
-
-**作業内容:** Go Serverのbroker clientと、別OS service accountで稼働するexecution brokerのprivate local IPC境界、owner別の起動時fail-fast設定、broker内の固定argv・専用workdir・固定JSON-RPC wire、通知状態機械、候補本文選択、admissionとprocess group cleanupを[adapter契約](design/codex-app-server-adapter.md)および[実行時設定](design/runtime-configuration.md)に従って実現する。brokerは`shutdown_rejected`またはadmit済みattemptの一回だけの安全な結果だけを返す。DB書込み・T4選択・retry・HTTP応答・DB書込み失敗の処理・HTTP client切断後の継続は含めない。
+**関連要件:** REQ-005、REQ-007〜014、REQ-031〜034、BR-003〜005、BR-016〜020、CON-003〜007
 
 **受け入れ基準:**
 
-- Go Serverはprivate local IPC endpointだけを起動時fail-fast検証し、brokerは実行可能ファイルと専用空workdirを起動時fail-fast検証する。両者は異なるOS service accountで稼働し、brokerだけが固定argv `app-server --stdio`、`approvalPolicy: never`、`sandbox: read-only`で各attemptの独立したprocess groupを起動する。利用者入力・Go Server環境由来の値をargv、cwd、環境変数へ追加または継承しない。
-- `initialize`、`initialized`、`thread/start`、`turn/start`の固定wire、response ID・thread/turn/item IDの照合、開始response前の通知保留と再照合、許可された通知だけを受理する状態機械がadapter契約に一致する。
-- 完了済み単一agentMessageの空でない本文だけを未検証本文として返す。複数・空・非text agentMessage、tool/file/MCP等の非許可item、wire/ID/順序異常、stdio異常、非retry error、turn失敗は`generation_unavailable`として安全に分類する。
-- 外部ID・詳細error・資格情報・未検証本文をログ、永続化、HTTP、画面へ出さない。Go Serverはapp-server認証値を読み取らず、brokerはGo ServerのGoogle OAuth secret、PostgreSQL接続、CSRF保護鍵、管理session情報を受け取らない。IPCは外部networkへ公開せず、OS所有者・modeでGo Serverだけをclientに許可する。
-- brokerは一つの直列化点でadmission gateと稼働attempt registryを所有し、shutdown時は新規admissionを`shutdown_rejected`として返す。admit済みattemptはstdin close、新規JSON-RPC送信停止、5秒wait、process groupへのterminate、5秒wait、kill、wait/reapの順に一回だけcleanupし、shutdown中断を一回だけ`generation_unavailable`として返す。正常generationに完了deadlineを置かない。
-- 決定的test doubleによるadapter contract testで、private IPCの許可clientと入出力制限、固定wire、通知順序、候補選択、異常分類、admissionとshutdown競合、close先行時のprocess・registry entryなし、admit先行時の一回だけの中断結果、process group cleanupを検証する。通常CIは実Codex認証情報または外部ネットワークに依存しない。
+- [DB schema](design/database-schema.md)どおりに生成と監査のschema、制約、index、migration順序を提供する。監査は不透明な認証試行ID、event code、安全な分類、発生時刻だけを保持する。
+- Google OIDC `sub`、許可メール、管理session ID、外部account ID、本人照合結果、credential、token、認可code、URL/code、credential path、CLI/provider本文を保存しない。
+- T1〜T4、attempt付き/request-only T4、candidate不変性、rollback、再実行、read-only access mapを実PostgreSQLで検証し、外部I/O中にDB transactionを保持しない。
+- 開始前`started`とbrokerの終端eventを同一試行・eventで重複なく確定する。ack失敗、再起動、再配信でも監査行を増やさず未完了ackを回復する。
 
-**依存:** FEAT-001が提供するServer composition基盤。
+**対象外:** broker通信、認証HTTP/UI、生成retry、HTML判定、candidate採用・公開。
 
-**対象外・注記:** request/attempt/candidateの永続化、T4形態の選択、retry判断、DB書込み失敗の処理、HTTP client切断後の継続、HTML parserによる形式判定、POST/GETのHTTP応答・画面は対象外である。
+**依存:** FEAT-001の`TASK-001-03`が提供するmigration runnerと管理session保護記録。
 
-## TASK-002-03 `POST /admin/generation-requests` をend-to-endで実装・検証する
+## TASK-002-02 broker実行境界と相互TLS配備を提供する
 
-**目的:** 管理者が初回または修正の生成要求を同期的に開始し、brokerの一回の安全結果をT2／二形態のT4、retry停止、422／500、HTTP client切断後の継続へ写像して、最初のHTML形式合格結果を安全な候補として確定するか、最大4試行後の安全な失敗として終了できるようにする。
+**目的:** Backendとbrokerを別containerに隔離し、Docker内部の相互TLSだけで接続する実行境界とcredential・TLS素材の最小権限分離を提供する。
 
-**関連要件:** REQ-001〜005、REQ-007〜014、REQ-026、REQ-027、BR-002〜005、BR-016、CON-001、CON-003、CON-004、ASM-001、ASM-002
-
-**作業内容:** `POST /admin/generation-requests` を、承認済みのmutation guard、kind別入力規則、VersionSource照合、生成制御、HTML形式検証、broker結果からT2／attempt付きT4／request-only T4への写像、retry停止、T1〜T4のDB書込み失敗の500化、HTTP client切断後もServer所有execution contextで継続して切断済みconnectionへ応答を書かない制御、共通永続化・Codex adapterの利用、管理画面の送信状態まで一貫して実現する。operation資料のT1〜T4、HTTP契約、画面設計、runtime configurationに従い、POSTの成功・失敗を同じTask内で自動検証する。
+**関連要件:** REQ-004、REQ-031〜034、BR-016〜020、CON-001、CON-004〜007、DEC-ARCH-005、DEC-ARCH-008、DEC-FEAT-009
 
 **受け入れ基準:**
 
-- POSTはmutation guard通過後にkind別JSONを正規化・検証する。initialはtrim後非空topicと任意instructions、revisionは参照可能な合格済みversionとtrim後非空instructionsだけを受け付け、修正元が利用不可ならrequest作成・外部生成を行わず409 `source_version_not_available`を返す。
-- 共通基盤を用いて、空でないUTF-8文字列をHTML5 parserで解析でき、明示的doctypeと開始・終了するhtml/head/bodyを持つ完全HTML文書だけを合格とする。admit済みの取得不能と形式不合格は同じ再試行フローで順に記録し、初回を含め最大4回で停止する。最初の合格時だけ候補を保存し、通常の全試行失敗またはshutdown終端では候補を作らず安全な定型要約で終了する。
-- brokerの通常失敗は1〜3回目にT2と次admissionへ、4回目またはshutdown中断のadmit済みattemptはattempt付きT4へ、`shutdown_rejected`は新しいattemptを作らないrequest-only T4へ決定的に写像する。いずれのT4後もbrokerを再呼出しせずretryを停止する。
-- T1〜T4のいずれのDB書込み失敗も外部retryを行わず500へ写像し、T2〜T4 rollback後に残り得る`running` requestを再開しない。HTTP clientが切断してもT1 commit後のServer所有execution contextでbroker結果、retryまたはT4遷移まで継続し、切断済みconnectionへHTTP responseを書かない。
-- POSTは成功時201、入力不正400、修正元利用不可409、全試行失敗またはshutdown終端422 `generation_failed`、T1〜T4のDB書込み失敗を含む内部障害500を[HTTP契約](design/http-contract.md)どおりに返す。各POST requestは別の生成要求として記録し、最終応答に`running`を返さない。JSON、`Cache-Control: no-store`、FEAT-001の401/403/503 error envelopeとsession副作用規則を再利用する。
-- 管理画面で初回の必須topic・任意instructions、修正の非編集summary・必須instructions、送信中の二重送信防止、201成功、400/409/422/500/401/403/503の安全な表示、422後の新規要求を[画面設計](design/screen-specification.md)どおりに提供する。候補HTML、candidate ID、source version ID、資格情報、session/CSRF値、Codex詳細をDOM、URL、console、analytics、永続ブラウザ保存へ出さない。
-- unit、POST HTTP integration、画面component/E2Eで、初回成功、修正成功、修正元利用不可、HTML不合格・取得不能の最大4試行、`shutdown_rejected`のrequest-only T4、shutdown中断のattempt付きT4、両者のretry停止と422、T1〜T4 DB書込み失敗時のretryなし500、HTTP client切断後の継続と切断済みconnectionへの非書込み、認証/Origin/CSRF拒否、busy、候補本文非露出を[テスト戦略](design/test-strategy.md)どおりに検証する。通常CI/E2Eは実Codex認証情報や外部ネットワークに依存しない。
+- Backendとbrokerを別containerに配置し、brokerをhost、ingress、Frontend network、Browser、非許可clientへ公開しない。
+- 用途別の信頼素材・期待identityで相互認証する。証明書、CA、鍵、secret、endpoint、identity、rotationの不整合は平文・検証省略へ降格せずfail-closedにする。
+- [DEC-FEAT-009](decisions/DEC-FEAT-009.md)の`rust-v0.149.0` Linux arm64 musl artifact `codex-aarch64-unknown-linux-musl.tar.gz`だけをbroker image build時に取得し、SHA-256 `1cc3eb4c2fbab048c8afae0bebb1e54745f88d91e5249a448765d34a2a2ba9bb`を用いる。
+- `TARGETOS`は`linux`、`TARGETARCH`は`arm64`だけを受理し、DEC-FEAT-009記載のAlpine runtimeおよびGo build base digestを用いる。空値、対象外値、余分な値、またはamd64 artifact/base digestへのfallbackはimage buildをfail-closedにする。
+- artifactは解凍前に`sha256sum -c`で照合し、download、照合、解凍、固定version確認のいずれかが失敗したimage buildを失敗させる。installer scriptの直接実行、package manager/latest、runtime download、起動時upgrade、checksumなし導入を行わない。
+- Codex executableはroot所有かつ非書込みとし、brokerは非rootで実行する。`linux/arm64` imageで`codex --version`が固定versionを返すことを確認する。credentialをbuild arg、environment、image layer、build logへ入れない。
+- Codex homeとcurrent credential一組はbroker専用RW volumeに隔離する。Backend、Browser、PostgreSQL、ログ、fixture、promptはcredential値・path・token・認可codeを扱わない。
+- 正常経路、secret欠落、無証明書、別CA、期限切れ、identity不一致、rotation不整合、許可されないnetwork/clientからの到達拒否を隔離結合で検証する。
 
-**依存:** TASK-002-01、TASK-002-02、FEAT-001の管理mutation guard。
+**対象外:** plane固有message、Codex実行、HTTP/UI、生成・監査の永続化。
 
-**対象外・注記:** 合格候補の採用、version/content/公開状態の変更、VersionSourceの実装は作らない。候補の実表示・隔離origin・取消・非同期job・polling/通知も対象外である。VersionSourceはFEAT-003が後続で実装するため、本Taskでは承認済みport契約と決定的test doubleで検証する。
+**依存:** FEAT-001の`TASK-001-01`が提供するServer構成境界。
 
-## TASK-002-04 `GET /admin/generation-requests/{id}` をend-to-endで実装・検証する
+## TASK-002-03 brokerの三つのplaneと実行状態を提供する
 
-**目的:** 管理者が記録済みの生成要求を安全に再読込みし、結果・失敗・中断時に残り得る`running`記録を画面で状態変更なしに確認できるようにする。
+**目的:** brokerだけがCodex認証とapp-server実行を所有し、data-plane、認証control-plane、read-only availability planeを許可operation・情報・副作用で分離して、検証不能時に生成を停止する。
 
-**関連要件:** REQ-011〜014、REQ-026、REQ-027、BR-016、NFR-001、NFR-003〜006、CON-003、CON-004
-
-**作業内容:** `GET /admin/generation-requests/{id}` を、read guard、UUID検証、共通永続化基盤を用いた要求・attempt・candidate metadataのread-only取得、安全なresource/error変換、結果再表示画面まで一貫して実現する。GET固有のHTTP/画面/E2E検証を同じTaskに含める。
+**関連要件:** REQ-004、REQ-009、REQ-010、REQ-031〜034、BR-002、BR-016〜020、CON-001、CON-004〜007、DEC-FEAT-009
 
 **受け入れ基準:**
 
-- GETはread guardとUUID形式検証後に、request、attempt、candidate metadataだけを時系列順でread-only取得する。候補HTML本文、未検証出力、CSRF/session値、Codex内部ID・詳細errorは返さず、状態を変更しない。
-- GETは200、UUID形式不正400、存在しない要求404、内部障害500を[HTTP契約](design/http-contract.md)どおりに返す。未認証401とsession store障害503はFEAT-001の共通error envelopeに従い、guard不通過・入力不正・不存在時に不要なDB読取りまたは外部生成を行わない。200はJSONと`Cache-Control: no-store`を返す。
-- POSTのT2〜T4書込み失敗などで残り得る`running`を、状態変更や再開なしに安全に返す。completed_succeededではcandidate metadataを、completed_failedでは安全なfailureを、resource representationの全規定fieldとattempt順序で返す。
-- 結果再表示画面は、POSTの201または422で得たrequest IDを結果画面へ渡し、初回表示・reloadのいずれでもGETで成功・失敗・`running`を表示する。要求不存在、無効ID、401/503、500を安全に案内し、成功・失敗・`running`から新規初回または修正文脈へ戻れる。候補HTML、candidate ID、source version ID、秘密値、Codex詳細を画面に露出しない。
-- UI component、GET HTTP integration、E2Eで、成功・最終失敗・`running`の再読込み、400、404、500、未認証、`no-store`、read-only性、candidate本文非露出、結果画面のアクセシビリティを[テスト戦略](design/test-strategy.md)どおりに検証する。通常CI/E2Eは実Codex認証情報や外部ネットワークに依存しない。
+- data-planeは完成済み生成入力だけを受け、各admit済みattemptを一回だけ実行し、安全なHTMLまたは失敗分類だけを返す。内部ID、credential、path、CLI/provider詳細、任意command・環境・workdirを入出力に含めない。
+- app-serverとの開始・完了・出力選択・異常変換・single admission・shutdown競合時の一回だけのcleanupを[Codex app-server adapter契約](design/codex-app-server-adapter.md)どおりに提供する。DB transaction、retry、HTTP応答は所有しない。
+- control-planeはBackend発行の不透明な試行IDによる開始、状態照会、取消、終端eventのreconcile/acknowledgeだけを許可する。URL/codeは開始時だけ返し、状態照会・終端event・監査には返さない。logoutを公開operationに含めない。
+- availabilityは`available`/`unavailable`だけを返すread-only operationとし、CLI、app-server、provider、生成attempt、認証操作、process registry、DB監査を起動・作成しない。
+- brokerはDEC-FEAT-009で固定した`linux/arm64` Codex CLIだけを使用し、`codex --version`が固定versionを返し、CLI login再検証と同一CLIによるapp-server readiness probeの双方成功だけを`ready`とする。CLI欠落、非実行、version検証失敗、失敗・未実行・不明・失効・取消では`reauth_required`/`unavailable`としてdata-planeを拒否する。
+- 決定的doubleでplane混同、allowlist外operation、禁止field、短命値返却、single-flight、fail-closed、app-server異常、admission/shutdown競合、禁止値の非露出を検証する。
 
-**依存:** TASK-002-01（読取り対象となるmigration、request/attempt/candidate契約）、TASK-002-03（POST結果からの結果画面導線）、FEAT-001の管理read guard。
+**対象外:** Browser/HTTPでの管理session検査、認証監査DB commit、通常生成operation、実subscription conformance。
 
-**対象外・注記:** GETは中断された生成の再開、取消、polling/通知を提供しない。候補または版の別origin隔離表示と共同E2EはFEAT-005が所有する。
+## TASK-002-04 管理者Codex認証operationを提供する
+
+**目的:** 許可メールにより認可された管理者が、GoogleログインをCodex credentialへ転用せず、自身のCodex利用資格のあるChatGPT/Codex accountでdevice authorizationを開始・状態確認・取消・再認証できるようにする。
+
+**関連要件:** REQ-031〜034、BR-016〜020、CON-005〜007、DEC-ARCH-005、DEC-ARCH-008
+
+**受け入れ基準:**
+
+- 状態照会は有効管理sessionだけ、開始・取消・再認証は有効管理session、trusted Origin、CSRFを要求する。未認証・許可メール外・mutation時のOrigin/CSRF不正はbrokerへ到達しない。GET/HEADはOrigin/CSRFを要求せずidle期限を延長しない。
+- Google `sub` allowlist、operator role、外部ChatGPT/Codex account IDの取得・保存・照合・対応付けを導入しない。Google credential/sessionをCodex credentialへ転用せず、利用資格をtopic2htmlが判定しない。
+- 開始前に最小監査の`started`を確定し、失敗時はbrokerを呼ばない。開始応答が確定できない場合は同一試行IDで状態照会・必要時取消を行い、短命値を返さず安全に失敗する。終端監査reconcile/acknowledgeは画面pollから独立して回復する。
+- URL/codeは開始成功応答と画面メモリだけに限定し、reload、状態照会、取消、完了、期限切れでは再表示しない。Browser storage、URL/query、cookie、DB、ログ、fixture、telemetry、DOM記録へ保存・送信しない。
+- 管理画面は状態、開始、取消、再認証、期限、アクセシブルな状態通知を提供する。認証providerを開く場合は安全なwindow関係を保つ。logout UI/API/control-planeは提供せず、直接呼出しはbroker非到達で拒否する。
+- unit、HTTP integration、UI/E2Eでread/mutation guard分離、401/403、single-flight、201限定短命値、reload後非再表示、TTL/取消、監査一回性、broker障害、logout未提供、禁止情報非露出を検証する。
+
+**対象外:** credentialのBrowser/Backend中継、外部account本人照合、公開logout、通常生成request、実subscription conformance。
+
+**依存:** TASK-002-01、TASK-002-03、FEAT-001の`TASK-001-05`が提供する管理read/mutation guard。
+
+## TASK-002-05 生成要求の作成operationを提供する
+
+**目的:** 管理者が初回または修正生成を安全に開始し、最大4試行、HTML形式判定、candidate確定、結果resourceへの遷移を承認済み契約どおり利用できるようにする。
+
+**関連要件:** REQ-001〜014、REQ-031〜034、BR-002〜005、BR-016、CON-001、CON-003〜007
+
+**受け入れ基準:**
+
+- 作成operationは管理mutation guard、入力・修正元検査、request作成、最大4試行、HTML形式判定、最初の合格candidate確定、失敗応答を[HTTP契約](design/http-contract.md)どおりに一つの責務として提供する。
+- `shutdown_rejected`はattemptを作らないrequest-only T4、admit後shutdown中断・4回目失敗はattempt付きT4で確定し、どちらもretryせず最終失敗へ収束する。DB書込み失敗時は外部retry/再開を行わない。
+- 作成画面は入力、busy、成功・最終失敗時の結果routeへの遷移、最終失敗後の新規要求、アクセシビリティを提供する。候補本文・認証詳細・device authorization導線を通常生成画面に出さない。
+- unit、実PostgreSQL/HTTP integration、UI/E2Eで成功、4回失敗、二形態T4、DB障害、切断、401/403/409/422/500、candidate/秘密値非露出を検証する。
+
+**対象外:** 生成結果resourceの取得・表示、可否確認、candidate採用・公開・隔離表示、logout。
+
+**依存:** TASK-002-01、TASK-002-03、FEAT-001の`TASK-001-05`が提供する管理read/mutation guard。
+
+## TASK-002-06 生成要求の取得operationを提供する
+
+**目的:** 管理者が記録済みの生成要求を、状態変更なしに安全に再読込みし、成功・最終失敗・中断時に残り得る`running`状態を確認できるようにする。
+
+**関連要件:** REQ-005、REQ-009〜014、REQ-032〜034、BR-003〜005、BR-016、CON-003〜007
+
+**受け入れ基準:**
+
+- 取得operationは管理read guardと入力検査の後、request、candidate metadata、安全なattempt/failureだけをread-onlyで返す。candidate HTML、未検証本文、prompt、credential、認証詳細、内部ID、詳細errorを返さない。
+- 成功、最終失敗、`running`、不存在、入力不正、未認証、session障害を[HTTP契約](design/http-contract.md)どおりに変換し、状態変更、外部生成、認証操作を開始しない。
+- 結果画面は、作成operationが返したrequest IDで遷移し、mount/reload後の唯一のresource読込みとして成功・失敗・`running`を表示する。候補本文・認証詳細・device authorization導線を表示しない。
+- HTTP integration、UI/E2Eで成功・最終失敗・`running`の再読込み、入力不正、未認証、障害、`no-store`、read-only性、candidate/秘密値非露出、アクセシビリティを検証する。
+
+**対象外:** 生成request作成・再試行、可否確認、candidate採用・公開・隔離表示、logout。
+
+**依存:** TASK-002-01、TASK-002-03、FEAT-001の`TASK-001-05`が提供する管理read guard。
+
+## TASK-002-07 安全な生成可否確認operationを提供する
+
+**目的:** 許可済み管理者が生成や認証を開始せず、認証詳細を知ることなく`available`/`unavailable`だけを確認できるようにする。
+
+**関連要件:** REQ-032〜034、BR-016〜020、CON-005〜007
+
+**受け入れ基準:**
+
+- 可否確認operationは管理read guard後にavailability planeだけを呼び、`available`/`unavailable`だけを返す。broker到達不能、mTLS/protocol失敗、状態不明、応答不正は安全な`unavailable`へ畳み込む。
+- 未認証は401、session障害または安全な応答を構成できない場合だけ503とする。reason、時刻、試行ID、URL/code、credential/path、外部account・本人照合情報、内部errorを返さない。
+- 問合せはCLI、app-server、provider、生成request/attempt/candidate、認証監査、broker process/registry、DB書込みを起動・作成しない。
+- 通常生成画面は結果に応じて入力を有効化または安全な停止表示にし、認証control-planeの導線・詳細を表示しない。
+- HTTP/UI/E2Eでread-only性、許可済み管理者利用、broker異常時の`unavailable`、503境界、非露出、生成/認証副作用0件を検証する。
+
+**対象外:** 認証開始・状態照会・取消・再認証、生成実行、可否理由・予約。
+
+**依存:** TASK-002-03、FEAT-001の`TASK-001-05`が提供する管理read guard。
+
+## TASK-002-09 broker限定egress proxyを提供する
+
+**目的:** device authorizationに必要な外部通信だけを、broker専用の固定HTTPS CONNECT proxy経由で`auth.openai.com:443`へ到達可能にし、brokerのdirect egressと他componentからのproxy利用を許可しない。
+
+**関連要件:** REQ-031〜034、BR-016〜020、CON-004〜007、DEC-ARCH-006、DEC-FEAT-010
+
+**受け入れ基準:**
+
+- brokerはBackend–broker内部networkとbroker/proxy専用の第二`internal: true` networkだけに参加し、proxyだけが第二内部networkと外部到達可能networkへ参加する。broker、Backend、Frontend、Browser、PostgreSQLは外部到達可能networkへ参加せず、broker/proxyのportはhostへpublishしない。
+- brokerのdevice authorization childは配備が提供する固定proxy endpointだけを使う。利用者入力、環境例外、direct egress、proxy迂回fallbackを持たず、proxy停止時にもdirect接続へ降格しない。
+- proxyはCONNECTだけを受理し、宛先を`auth.openai.com`かつTCP 443の完全一致へ限定する。IP literal、別host、suffix/wildcard一致、別port、非CONNECT requestを拒否し、宛先DNS解決と外部接続はproxyだけが行う。
+- proxyはDNS解決先がloopback、link-local、private、Docker内部network、予約済みその他の非global到達先である場合に接続を拒否する。DNS再解決、redirect、環境設定によるallowlist迂回を許可しない。
+- proxy、Broker、Backend、Browser、DB、監査、fixture、telemetryのログ・応答・保存先にpayload、credential、URL query、device user code、OAuth code、tokenを出さない。既存のBackend–broker mTLS、broker専用credential volume、用途別TLS secretを置換しない。
+- credentialを使わない隔離結合で、brokerからproxy経由の`auth.openai.com:443` CONNECT到達、host publishなし、broker direct egressなし、Backend/Frontend/Browser/PostgreSQLからproxyへの到達拒否を確認する。許可外host/IP literal/port/非CONNECT、非global DNS、proxy停止、DNS/TLS/CONNECT失敗では開始operationが短命値・詳細なしの`codex_authentication_unavailable`（503）へ収束し、fallbackしないことを確認する。
+
+**対象外:** 実subscriptionによるdevice authorization完了、最小実生成、失効時のdata-plane停止。これらはTASK-002-08で確認する。
+
+**依存:** TASK-002-02、TASK-002-03、TASK-002-04。既存のcontainer/mTLS境界、broker control-plane、管理者認証operationを拡張せずに使用する。
+
+## TASK-002-08 隔離環境で実装完了条件を確認する
+
+**目的:** CI doubleでは代替できない実subscription、container/volume/secret境界、相互TLS、実生成、失効時停止を隔離環境で確認する。
+
+**関連要件:** FEAT-002全体、DEC-ARCH-005、DEC-ARCH-006、DEC-ARCH-008、DEC-FEAT-006、DEC-FEAT-007、DEC-FEAT-008、DEC-FEAT-009、DEC-FEAT-010
+
+**受け入れ基準:**
+
+- 許可済み管理者が自身のCodex利用資格のあるChatGPT/Codex accountでdevice authorizationを開始し、URL/codeが開始成功応答と画面メモリだけに存在することを確認する。外部account本人照合・対応付けは実施しない。
+- subscription完了後、broker内CLI login再検証とapp-server readiness probeの双方成功で`ready`となり、app-server経由の最小実生成が安全なdata-plane結果まで到達することを確認する。
+- subscription失効、broker再作成、readiness/secret/TLS/protocol失敗、取消、検証不能で`reauth_required`/`unavailable`になり、再認証・復旧確認まで生成をfail-closedにする。公開logoutが未提供であることも確認する。
+- 許可されないhost、ingress、Frontend network、Browser、他container、無証明書、別CA、期限切れ、identity不一致、rotation不整合を各planeで拒否する。正しいBackend clientだけがallowlist operationを呼べることを確認する。
+- brokerだけがcredential volumeをread/writeし、TLS secretは必要なcontainerだけがreadできる。credential・短命値・Google/Codex identity・管理session・監査禁止値が禁止先へ現れないことを確認する。
+- Apple Silicon Macのhost CPU、Docker Server architecture、短命な`linux/arm64` Linux containerのarchitectureが、それぞれarm64/aarch64として一致することをimage build前に確認する。不一致なら検証を開始せずfail-closedにする。
+- `--platform=linux/arm64`を明示して単一のbroker imageをcredentialなしでbuildし、DEC-FEAT-009の固定artifact・SHA-256・base digestが用いられ、`codex --version`と`codex app-server --stdio` probeが成功することを確認する。対象外architecture、checksum/version不一致、CLI欠落・非実行はfail-closedであることを確認する。`linux/amd64`、Intel Mac、QEMU/emulation、Buildx multi-platform manifestは受入対象にしない。
+- 同じ固定releaseを使う隔離conformanceで、実subscriptionによるdevice authorization、CLI login再検証、app-server readiness、最小実生成、失効時のdata-plane停止を確認する。通常CIへ実credentialを持ち込まない。
+- TASK-002-09の固定proxy経由でdevice authorization開始が成功することを確認する。broker direct egress、他componentからのproxy接続、proxy host publish、許可外CONNECT、非global DNS、proxy停止、DNS/TLS/CONNECT失敗は拒否され、認証開始は安全な503へ収束してdirect fallbackしないことを実測する。
+- 安全な結果だけを証跡にし、独立implementation conformance reviewが`pass`になるまでFEAT-002を完了またはproduction有効化しない。
+
+**依存:** TASK-002-01、TASK-002-02、TASK-002-03、TASK-002-04、TASK-002-05、TASK-002-09。TASK-002-04が管理sessionで保護したdevice authorization control-plane、TASK-002-09がproxy強制・隔離・正負のcredential不要結合確認を提供した後、隔離環境のbrokerに対して人が実subscriptionを完了する。生成可否確認とGET operationは隔離conformanceの前提にしない。
+
+**対象外:** 公開logout、candidate採用・公開、FEAT-005の隔離表示。
 
 ## 実装へ委譲する事項
 
-- 承認済み責務境界を満たす内部file path、package、component、class、function、query構造
-- 承認済みcontractを変えない局所的なframework API、library API、test helper、dependency注入の構成
+- 承認済み契約を満たす内部構造、ファイル配置、symbol、framework/library API、TLS/secret providerの配備表現、test helper。
+- 既存実装との差分を吸収する局所的な構成。
 
 ## 他Featureの責務
 
-- FEAT-001: 管理session、CSRF、Origin、read/mutation guard、PostgreSQL migration runner。
-- FEAT-003: 合格候補の採用、version・content・公開状態の所有、VersionSourceの実装。
-- FEAT-005: 候補または版の別origin隔離表示、およびREQ-006の共同結合検証。
+- FEAT-001: 管理session、CSRF/Origin、許可メールによる管理read/mutation guard、migration runner。
+- FEAT-003: candidate採用、version/content/公開状態、修正元のVersionSource。
+- FEAT-005: candidateまたは版の別origin隔離表示と共同E2E。

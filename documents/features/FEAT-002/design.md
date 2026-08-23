@@ -12,7 +12,7 @@
 
 ## Related Requirements / Business Rules
 
-REQ-001–014、BR-002–005・BR-016、NFR-001・003–006、CON-001・003・004、ASM-001に対応する。HTML形式以外の対象トピック制限、内容品質の自動評価、外部通信の成功や完了時間の保証を追加しない。
+REQ-001–014・REQ-031–034、BR-002–005・BR-016–020、NFR-001・003–006、CON-001・003–007、ASM-001に対応する。HTML形式以外の対象トピック制限、内容品質の自動評価、外部通信の成功や完了時間の保証を追加しない。
 
 ## Behavioral Scenarios
 
@@ -70,10 +70,13 @@ flowchart TD
 | `usecase` | 入力検査、再試行上限、失敗分類、HTML検証、候補・試行履歴の保存順序を制御する。 |
 | `domain` | 最大4試行、成功時停止、未検証HTMLを候補にしない不変条件を保持する。 |
 | `repository` | PostgreSQL、Codex execution broker、時刻をusecase portとして実装する。broker clientはServer側で入力・安全な結果だけを変換し、brokerがCodex app-server JSON-RPCと子processを所有する。 |
-| `cmd` | Go Serverのprivate IPC endpointだけを読取り検証し、broker clientへ注入する。brokerの実行可能ファイル・workdir・資格情報は読取らない。 |
+| `cmd` | BackendのDocker内部TCP+mTLS broker channelのendpoint、期待server identity、Backend用TLS素材参照を読取り検証し、broker clientへ注入する。brokerの実行可能ファイル・workdir・資格情報は読取らない。詳細は[Backend–broker mTLS channel](design/backend-broker-mtls-channel.md)。 |
 | Frontend | 同一origin HTTP契約だけで生成状態・失敗要約・候補参照を表示する。 |
+| admin authentication control-plane | 状態照会には許可メールに基づく有効管理sessionを、device authorization開始・取消には同session、Origin、CSRFを検査してbrokerへ中継し、安全な監査を行う。固定Google `sub` allowlist、operator role、Google主体とCodex identityの対応付けを設けない。credential・OAuth authorization code・tokenは扱わない。詳細は[管理者Codex認証](design/admin-codex-authentication.md)。 |
 
 Codex app-serverはrepository側のbroker clientだけが要求し、brokerがv2 JSON-RPCと子processを所有する。ローカルのv2 schemaで確認した`thread/start`、`turn/start`、`item/completed`、`turn/completed`のwire、出力選択、実行/認証分離、shutdownは[Codex app-server adapter契約](design/codex-app-server-adapter.md)を正本とする。JSON-RPC message、thread/turn ID、モデル設定、接続資格情報、外部詳細エラーをusecase・domain・Browser・候補へ出さない。
+
+Docker配備では、[DEC-ARCH-005](../../design/decisions/DEC-ARCH-005.md)、[DEC-ARCH-006](../../design/decisions/DEC-ARCH-006.md)、[DEC-FEAT-006](decisions/DEC-FEAT-006.md)に従い、device authorizationで確立したCodex利用資格のあるChatGPT account/subscriptionのcurrent credential一組をbroker専用に配備し、Backendとbrokerを別containerとしてDocker内部TCP+mTLSで接続する。許可メールに基づく管理sessionとOrigin/CSRFを満たす全管理者が管理UI→Backend→broker control-planeからdevice authorizationを開始できる。device authorizationの外部通信だけは[DEC-FEAT-010](decisions/DEC-FEAT-010.md)で承認済みの専用HTTPS CONNECT proxyへ固定し、brokerはdirect egressとproxy迂回fallbackを持たない。proxyはbrokerとの第二内部networkおよびproxyだけの外部到達可能networkに参加し、hostへportをpublishせず、他componentを拒否する。`auth.openai.com:443`完全一致以外のCONNECT、IP literal、別host、別port、非CONNECT、非global DNS解決を拒否する。Google管理者認可はChatGPT subscriptionまたはCodex利用資格を付与・代替・対応付けず、固定Google `sub` allowlistまたはoperator roleを設けない。Browser、管理Webアプリ、Backendはcredential値・path・OAuth authorization code・access token・refresh tokenを中継・保存しない。短命なverification URLとdevice user codeだけを開始画面メモリに表示できる。device authorization、credential volumeでのlogin再利用、app-server起動継続の**実装前実現可能性**は確認済みである。これは`ready`や生成成功の確認ではない。brokerは実装後、CLI login再検証と同一認証状態を継承するapp-server内部readiness probeの両方が成功した場合だけ`ready`となる。proxy停止、allowlist拒否、DNS/TLS/CONNECT失敗時は開始操作を短命値・credential・詳細なしの503へ写像し、direct egressへfallbackしない。最小実生成、credential volumeの所有権、mTLS内部channel、proxy隔離、失効時fail-closedは実装受入で確認する。broker imageへは[DEC-FEAT-007](decisions/DEC-FEAT-007.md)に従い、固定versionと完全性検証を伴う公式artifactだけを導入する。正確な固定値、`linux/arm64`単一配布、Apple Silicon Macでのnative検証、更新契約は[DEC-FEAT-009](decisions/DEC-FEAT-009.md)でL3承認済みである。latest取得を採用しない。
 
 ## State / Interaction
 
@@ -146,6 +149,8 @@ sequenceDiagram
 | GenerationStore | 要求、admit済み試行、候補、終端失敗の種別 | [DB schema](design/database-schema.md)どおりにtransaction境界を守る。4回目またはshutdown中断はattempt付きT4、brokerの`shutdown_rejected`はrequest-only T4であり、後者でattemptを作らない。 |
 | VersionSource | 合格済み版ID | 修正用の検証済みHTMLを返す。見つからない・非合格・非参照可能は`source_version_not_available`。FEAT-003が実装する。 |
 | Clock | 現在時刻 | 試行順・記録時刻に使う。 |
+| AdminCodexAuthentication | 許可済み管理者が開始・状態照会・取消を行うdevice authorization control-plane | safe status、短命なURL/code、試行ID、有効期限だけを返す。credential・token・CLI詳細を返さない。固定Google `sub` allowlistまたはoperator roleを要求しない。実装前の実現可能性は完了済みであり、実装受入で安全契約を確認する。logoutは公式CLI logout・credential破棄・未認証再検証のimplementation conformance passまでUI/API/control-planeに提供しない。 |
+| GenerationAvailability | 全認証済み管理者が生成前に確認するread-only可否 | `available`/`unavailable`だけを返す。認証詳細・試行ID・reasonを返さず、生成・認証・永続化・外部interactionを開始しない。 |
 
 HTML形式は、UTF-8として扱える空でない文字列であり、HTML5 parserが解析でき、明示的な`<!doctype html>`、開始・終了する`html`、`head`、`body`要素をすべて持つ完全なHTML文書である場合にだけ合格とする。script、外部URL、内容の真偽・品質は検査しない。形式不合格本文は保存・表示しない。
 
@@ -156,10 +161,11 @@ HTML形式は、UTF-8として扱える空でない文字列であり、HTML5 pa
 | 対象 | 状態 | 根拠 |
 | --- | --- | --- |
 | 生成要求・試行・候補の論理データ | complete | 本資料とDB schema。 |
-| PostgreSQL physical schema / migration | complete | [DB schema](design/database-schema.md)。 |
+| PostgreSQL physical schema / migration | complete | [DB schema](design/database-schema.md)。`004_codex_authentication_audit_schema`は個人・session・外部identityを持たない最小監査tableとして、version・順序・transaction・前方互換性を固定する。 |
 | 管理HTTP API | complete | [HTTP契約](design/http-contract.md)。 |
 | operation documentation | complete | [設計索引](design/index.md)とoperation資料。 |
-| Screen Design | complete | [画面設計](design/screen-specification.md)。 |
+| Screen Design | complete（実装受入待ち） | 生成画面は[画面設計](design/screen-specification.md)、管理者認証画面は[管理者Codex認証](design/admin-codex-authentication.md)。実装前の実現可能性smokeは完了済みであり、実装後に安全契約とconformanceを確認する。 |
+| Task分割との画面導線整合 | complete（Task Breakdownへの引渡し待ち） | POSTは201/422からrequest IDだけを用いて結果routeへ遷移し、GETがmount/reload後の唯一の結果読込み・表示を所有する。Task Breakdownはこの統合契約を両Taskと結合E2Eへ写す。 |
 | 隔離表示の配信・結合 | not_applicable | FEAT-005が所有する。候補IDのみを後続契約へ渡す。 |
 
 ## Error / Edge Cases and Security
@@ -174,7 +180,9 @@ HTML形式は、UTF-8として扱える空でない文字列であり、HTML5 pa
 
 ## Security / NFR considerations
 
-FEAT-001の管理read/mutation guardを全operationへ適用する。Codex認証はGo Serverと異なる専用service accountの実行brokerだけが扱い、app-serverへGo ServerのDB、Google OAuth、CSRF、管理sessionの秘密を継承させない。brokerはprivate local IPCだけでGo Serverから生成入力を受け、空の専用作業領域と最小権限でapp-serverを起動する。通常CIではCodex app-serverのtest doubleを使い、実接続は秘密を隔離した環境のsmoke testに限定する。
+FEAT-001の許可メールに基づく管理read/mutation guardを全operationへ適用する。GET/HEADの可否・状態確認は有効な管理sessionだけを要求するread guardとし、Origin/CSRFを要求せずidle期限も延長しない。開始・取消・再認証などの状態変更は有効な管理session、trusted Origin、CSRFを要求するmutation guardとし、未認証・許可メール外・Origin/CSRF不正の状態変更要求をbrokerへ到達させない。固定Google `sub` allowlist、operator role、Google主体とCodex identityの対応付けを設けない。logoutは公式CLI logout・credential破棄・未認証再検証のimplementation conformance passまで公開route/UI/control-planeに存在せず、利用者を問わずbrokerへ到達させない。可否確認は、全認証済み管理者にBackendを通る`available`/`unavailable`だけのread-only queryとして提供する。Codex credentialはbroker専用containerだけが扱い、app-serverへBackendのDB、Google OAuth、CSRF、管理sessionの秘密を継承させない。Backendは生成入力と安全な結果、または可否だけをbrokerへ渡し、credentialの値・path・更新操作を指定できない。authentication control-planeが返せるのは短命なverification URL/device user codeと安全な状態だけである。Dockerのcredential volume、CLIによる公式device authorization、app-server再利用は[Docker配備とCodex認証](design/deployment-and-authentication.md)と[管理者Codex認証](design/admin-codex-authentication.md)に従う。内部channelは[Backend–broker mTLS channel](design/backend-broker-mtls-channel.md)のDocker内部TCP+mTLSに固定する。通常CIではCodex app-serverのtest doubleを使い、実接続は秘密を隔離した環境のsmoke testに限定する。
+
+device authorization用proxyは`auth.openai.com:443`への固定CONNECTだけを許す。proxyはhost publishを持たず、broker以外のcomponentから接続できず、brokerはproxy endpoint以外の外部経路を持たない。IP literal、別host、suffix/wildcard、別port、非CONNECT、非global DNS解決を拒否し、proxy停止、allowlist拒否、DNS/TLS/CONNECT失敗は開始操作の`codex_authentication_unavailable`（503）だけへ安全に写像する。proxy log、Browser、Backend、DB、fixture、監査にpayload、credential、URL query、device user code、tokenを出さない。allowlist拡張は別L3 Decisionを要する。
 
 ## Acceptance / Test Design
 
@@ -185,8 +193,12 @@ FEAT-001の管理read/mutation guardを全operationへ適用する。Codex認証
 - 全失敗時は候補を作らず、安全な要約だけを返し、直後に別の新規要求を実行できる。
 - shutdownとretry admissionが競合したときは、brokerの直列化順に従い、拒否ならattemptなし、admit済みなら一回だけ中断結果を保存し、いずれも後続retryなしで終端する。
 - 未認証、Origin/CSRF不正、session障害ではCodexを呼ばず、FEAT-001の401/403/503契約に従う。
-- DB結合試験でmigration、制約、transaction rollback、試行順、候補の不変性を確認する。HTTP・React・E2Eでloading、成功、全失敗、再実行、認可失敗を確認する。
+- 全認証済み管理者は生成前に`available`/`unavailable`だけを確認できる。可否確認は認証詳細・reasonを返さず、生成request、attempt、candidate、監査event、DB書込み、CLI/app-server/provider interactionを作らない。
+- POSTの201/422はrequest IDだけを使って結果routeへ遷移し、結果の成功・最終失敗・`running`は、そのrouteでGETが完了してから表示する。POST応答本文を結果表示へ使わない。
+- DB結合試験で`001`〜`004_codex_authentication_audit_schema`のmigration順、`004`のDDL・index・migration記録の同一transaction rollback/retry、既存`003`適用済みDBへの前方適用、監査に個人・session・外部identity・秘密値がないこと、制約、試行順、候補の不変性を確認する。HTTP・React・E2Eでloading、成功、全失敗、再実行、認可失敗を確認する。
 - FEAT-005の結合テストで、候補表示が別originであり資格情報・管理データを渡さないことを確認する。これは共同受入れ条件であり、本Feature単独の完了条件ではない。
+- UI/E2Eで、201と422の双方がrequest IDだけで結果routeへ遷移し、初回表示・reloadともGET後に結果を表示することを確認する。400/409/500は結果routeへ遷移せず、送信画面の安全なerrorとして表示する。
+- broker imageは[DEC-FEAT-009](decisions/DEC-FEAT-009.md)の`linux/arm64`固定artifact・checksum・base digestだけでbuildし、Apple Silicon MacのDocker Linux VMでnative `linux/arm64`を確認してから、固定versionとcredentialなしapp-server probeを確認する。`amd64`、Intel Mac、QEMU/emulationを受入証跡に用いない。
 
 ## Assumptions
 
@@ -199,9 +211,26 @@ FEAT-001の管理read/mutation guardを全operationへ適用する。Codex認証
 
 - [DEC-FEAT-001](decisions/DEC-FEAT-001.md): 選択肢Aを承認済み。
 - [DEC-FEAT-002](decisions/DEC-FEAT-002.md): 選択肢Aを承認済み。
-- [DEC-FEAT-003](decisions/DEC-FEAT-003.md): Codex実行資格情報の分離を承認済み（L3）。
+- [DEC-FEAT-003](decisions/DEC-FEAT-003.md): same-host service account前提はDEC-FEAT-005/006のcontainer隔離へ置換済み。
 - [DEC-FEAT-004](decisions/DEC-FEAT-004.md): shutdown時の生成停止とprocess group契約を承認済み（L3）。
+- [DEC-FEAT-005](decisions/DEC-FEAT-005.md): broker専用配備と別containerは維持し、管理Webアプリ非経由の制約はDEC-FEAT-006で置換済み。
+- [DEC-FEAT-006](decisions/DEC-FEAT-006.md): 許可済み全管理者がUIから開始するChatGPT subscription device authorizationを承認済み（L4）。
+- [DEC-FEAT-007](decisions/DEC-FEAT-007.md): broker imageへのCodex CLI供給方式、固定version・完全性検証・OS互換性・更新方針をL3承認済み。
+- [DEC-FEAT-008](decisions/DEC-FEAT-008.md): Codex CLI供給の初期固定値。対象architecture、対応artifact/base digest、CI・conformance対象はDEC-FEAT-009により置換済み。
+- [DEC-FEAT-009](decisions/DEC-FEAT-009.md): `linux/arm64`単一配布、Apple Silicon Macでのnative検証、固定artifact/base digest、更新時の再承認をL3承認済み。
+- [DEC-FEAT-010](decisions/DEC-FEAT-010.md): device authorizationに必要なbroker限定egressを、専用CONNECT proxyで提供する選択肢AをL3承認済み（2026-08-23）。allowlist拡張は別L3 Decisionとする。
+- [DEC-ARCH-008](../../design/decisions/DEC-ARCH-008.md): Google管理者認可と外部ChatGPT/Codex accountの本人照合・対応付けをアプリケーションが行わない境界を承認済み（L3）。
 
 ## Open Issues
 
-L3/L4未決定事項はない。Feature Mapおよびtraceabilityの共同受入れ条件への更新は`feature-planning` Ownerが扱う。
+- Docker配備時のbroker container境界、Codex利用資格のあるChatGPT account/subscriptionによるdevice authorization、許可済み管理者がUIから開始する認証、内部channelのDocker内部TCP+mTLSはDEC-ARCH-005/006およびDEC-FEAT-006で決定済みである。broker専用volumeを介したlogin再利用とapp-server起動継続は実現可能性として確認済みである。CLI出力形式、credential保存形式、secret provider、実装用のpath/symbolは推測して契約化しない。
+- [CR-001](design-change-requests/CR-001.md)はDEC-ARCH-004で解消済みである。
+- Task Breakdownは、POSTの201/422からrequest IDだけを抽出して結果routeへ遷移する責務と、GETが結果routeのmount/reload後に唯一の結果表示を行う責務を、別Taskの受入れ基準と結合E2Eへ同期する必要がある。Task/Handoffは本Feature Design ownerの所有外であり、本資料では変更しない。
+- brokerのinternal protocol表現、package・symbol・test helper、secret providerと実ファイルpathは、[Backend–broker mTLS channel](design/backend-broker-mtls-channel.md)のidentity、最小secret mount、plane別allowlist、fail-closedを満たす局所実装として選べる。
+- **R-001対応:** `GET /admin/generation-availability`を、許可メールによる認可を通過した有効な管理sessionが`available`/`unavailable`だけを受け取るread-only operationとして定義した。この確認はOrigin/CSRFを要求せずidle期限を延長せず、生成request、attempt、監査event、DB書込み、CLI/app-server/provider interactionを起こさない。未認証・許可メール外はread guardで拒否されbrokerに到達しない。HTTP、画面、adapter、runtime、テスト戦略へ同じ境界を同期した。
+- **R-002対応:** broker到達不能・broker状態不明・broker応答形式不正は、Backendが安全なJSON応答を構成できる限り200 `unavailable`へ統一した。503はsession store障害またはsession guard通過後にもBackend自身が安全なHTTP応答を構成不能な場合に限定し、HTTP共通guard表、可否詳細、画面状態、テスト戦略を同期した。
+- **R-003対応:** 認証監査は`004_codex_authentication_audit_schema`として`001`〜`003`の後に追加する。`003`を変更せず、個人・session・外部identityを持たない監査table・二つのindex・`schema_migrations`記録を同一transactionで適用する。失敗・中断時は全てrollbackし、未記録ならrunner再実行、記録済みならDDLを再実行しない。詳細は[DB schema](design/database-schema.md)を正本とする。
+- **CR-003:** [CR-003](design-change-requests/CR-003.md)はDEC-ARCH-007の撤回およびDEC-ARCH-008により解消済みである。`admin_subject_id`、`authorized_session_id`、外部account識別子、本人照合結果を導入せず、監査は認証試行と値を含まないeventだけを保存する。
+- **Design Readiness Audit:** 監査主体の未解消事項はない。独立Design Review・implementation-readiness review・Task Breakdownは、更新済みの最小監査契約を前提に再開できる。実装前smokeの確認済み事実を最小実生成、mTLS隔離、失効時fail-closedの受入証跡へ拡張してはならない。
+- **Task Breakdownへの引継ぎ条件:** independent reviewとimplementation-readiness reviewのpass後は、(1) FEAT-001の許可メール・有効管理session read guardによるGET/HEADの可否・状態確認、および有効管理session・Origin/CSRF mutation guardによる開始・取消・再認証を前提にしたBackend control-planeと、開始前監査・broker outbox終端reconcile/acknowledge、(2) brokerのdevice authorization・専用volume・single-flight・TTL/取消/logout/失効/再作成fail-closed・非秘密監査outbox、(3) Docker内部TCP+mTLSとdata/control/availabilityのplane分離、(4) 許可済み管理者向けの`available`/`unavailable`だけを返すread-only可否確認、未認証・許可メール外のbroker到達なし、状態変更時のOrigin/CSRF不正のbroker到達なし、短命値の201限定・reload後の試行IDによる取消・URL/code消去、監査非露出と一回性、生成POST/GET/T4回帰を含む統合E2E、(5) CIと分離した実機smoke testの再現手順を、相互に検証可能なTaskとして分割する。既存のPOST/GET/T4 Task境界は変更しない。
+- **R-004対応:** 利用者は2026-08-23に`DEC-FEAT-010`選択肢AをL3承認し、Initial Designの配備境界は更新済みである。brokerは第二内部network上の固定HTTPS CONNECT proxyだけを使い、proxyだけが外部到達可能networkへ参加する。proxyは`auth.openai.com:443`完全一致以外、IP literal、別host、別port、非CONNECT、非global DNS解決を拒否し、broker direct egress、fallback、host publish、他componentのproxy接続を許可しない。proxy停止、allowlist拒否、DNS/TLS/CONNECT失敗は認証開始の安全な503へ収束し、秘密を露出しない。CR-004は解消済みである。Feature Designの独立review、implementation-readiness review、Task/Handoff再整合が終わるまでFEAT-002を実装可能として扱わない。

@@ -1,55 +1,74 @@
 # FEAT-002 詳細設計レビュー
 
-実施日: 2026-08-16  
-判定: **pass**
+レビュー日: 2026-08-22
+レビュー担当: fresh independent Design Review Owner（Feature Design Owner・実装担当とは独立）
 
-## 独立監査の対象と正規ソース
+## 対象と方法
 
-既存のreview・readiness reviewの結論は根拠にせず、R-001補正後の詳細設計と限定再同期済みTask/handoffを、以下の正規ソースへ独立に照合した。
+利用者が明示した「単一向け」と「macで検証する際の考慮」を起点に、承認済みの[DEC-FEAT-009](decisions/DEC-FEAT-009.md)を、上流の要件・Initial DesignのDecision・FEAT-002詳細設計から反証した。検証hostの事実はApple Silicon（`uname -m=arm64`）かつDocker contextがColimaである。Task、handoff、workflow state、コードは対象外であり変更していない。
 
-| 区分 | 正規ソース | 確定状況 | 適用範囲 |
+確認対象は[要件](requirements.md)、[詳細設計](design.md)、[Docker配備とCodex認証](design/deployment-and-authentication.md)、[実行時設定](design/runtime-configuration.md)、[Backend–broker mTLS channel](design/backend-broker-mtls-channel.md)、[テスト戦略](design/test-strategy.md)、および[DEC-ARCH-005](../../design/decisions/DEC-ARCH-005.md)、[DEC-ARCH-006](../../design/decisions/DEC-ARCH-006.md)、[DEC-ARCH-008](../../design/decisions/DEC-ARCH-008.md)、[DEC-FEAT-007](decisions/DEC-FEAT-007.md)、[DEC-FEAT-008](decisions/DEC-FEAT-008.md)、[DEC-FEAT-009](decisions/DEC-FEAT-009.md)である。
+
+## 反証結果
+
+| 確認観点 | 反証結果 | 根拠 |
+| --- | --- | --- |
+| 単一targetの優先関係 | 適合。DEC-FEAT-009はDEC-FEAT-008の対象architecture、artifact/base digest、CI・conformance対象を置換すると明示する。よってDEC-FEAT-008に残るamd64値は履歴であり、現契約ではない。 | DEC-FEAT-009「DEC-FEAT-008との関係」、[設計索引](design/index.md) |
+| 配布・CI・隔離conformance | 適合。対象は`linux/arm64`だけで、`linux/amd64`、Intel Mac、QEMU/emulation、Buildx multi-platform manifestは対象外である。 | DEC-FEAT-009「決定」、[テスト戦略](design/test-strategy.md) |
+| Apple Silicon Macでのnative検証 | 適合。macOS hostだけを根拠にせず、host CPU、Docker Server architecture、短命な`linux/arm64` Linux containerのarchitectureがarm64/aarch64で一致することを開始条件にする。ColimaはmacOS binaryの混入先ではなく、native Linux VM runtimeである。 | DEC-FEAT-009「Apple Silicon Macでの検証契約」、[詳細設計](design.md) |
+| 固定供給とfail-closed | 適合。arm64 musl artifact、SHA-256、Go/Alpine base digest、`--platform=linux/arm64`、取得・照合・version失敗時の停止が一つの契約になっている。amd64 fallbackはない。 | DEC-FEAT-007、DEC-FEAT-009、[実行時設定](design/runtime-configuration.md) |
+| 上流設計との整合 | 適合。DEC-ARCH-005/006はbroker専用volume、別container、内部TCP+mTLS、外部非公開を定め、DEC-ARCH-008はGoogle管理者と外部Codex accountの本人照合・対応付けを禁止する。FEAT要件と詳細設計はこの境界を弱めず、Google管理認可をsubscription資格の代替にしていない。 | [要件](requirements.md)、DEC-ARCH-005/006/008、[詳細設計](design.md) |
+| secret隔離 | 適合。credentialはbroker専用Docker volumeだけに置き、Mac host bind mount、build context、image layer、build logへ渡さない。mTLS素材はcredential volumeと別secretであり、Browser、Backend、DB、ログ、fixture、promptへのcredential・token・証明書本文・pathの露出を禁止する。 | DEC-FEAT-009、[Docker配備とCodex認証](design/deployment-and-authentication.md)、[実行時設定](design/runtime-configuration.md)、[Backend–broker mTLS channel](design/backend-broker-mtls-channel.md) |
+
+## 判定
+
+**判定: pass**
+
+単一の`linux/arm64`配布と、Apple Silicon Mac上のColima Linux VMで行うnative検証は、承認済みDecision・要件・Initial Design・Feature設計で一貫している。`linux/amd64`、Intel Mac、emulation、multi-platform manifestを受入証跡に戻す経路は残っていない。
+
+秘密情報についても、broker専用volume、用途別mTLS secret、host bind mount/build context/image layer/logへの非露出、Google管理者認可と外部identityの非対応付けが資料間で追跡できる。単一architectureへの変更によってcredential隔離またはmTLS境界が弱まる矛盾は確認されなかった。
+
+## 次のゲート
+
+設計レビューとしての差し戻しはない。実装準備性および実装後conformanceでは、DEC-FEAT-009のnative確認を実際の検証手順・受入証跡へ漏れなく反映できていることを別途確認する。
+
+---
+
+## DEC-FEAT-010 選択肢Aの再整合レビュー
+
+レビュー日: 2026-08-23
+レビュー担当: fresh independent Design Review Owner（Feature Design Owner・実装担当とは独立）
+
+### 対象と正規ソース
+
+利用者が2026-08-23に承認した[DEC-FEAT-010](decisions/DEC-FEAT-010.md)の選択肢Aについて、[CR-004](design-change-requests/CR-004.md)、更新済み[architecture](../../design/architecture.md)、[cross-cutting concerns](../../design/cross-cutting-concerns.md)、[technology constraints](../../design/technology-constraints.md)、[DEC-ARCH-006](../../design/decisions/DEC-ARCH-006.md)、およびFEAT-002の[詳細設計](design.md)と索引から到達する配備・実行時設定・mTLS channel・管理者認証・HTTP・adapter・DB・画面・テスト資料を反証的に照合した。Task、handoff、workflow state、実装は変更していない。
+
+DEC-FEAT-010のL3承認は、broker専用第二内部network、proxyだけの外部到達可能network、broker direct egress禁止、`auth.openai.com:443`完全一致CONNECT、非公開・非露出に限定される。allowlistの追加・規則緩和は、承認済みではない。
+
+### 契約トレーサビリティ
+
+| 境界・契約 | 正規根拠 | 詳細設計での表現 | 判定 |
 | --- | --- | --- | --- |
-| 機能要件 | `requirements/requirements.md` REQ-001〜014 | confirmed | Codex生成、HTML検証、最大再生成、試行記録、安全な失敗表示。 |
-| 業務規則・制約 | `requirements/business-rules.md` BR-002〜005・016、`requirements/nonfunctional-requirements.md` NFR-001・003〜006、`requirements/constraints.md` CON-001・003・004・ASM-001 | confirmed / L2 assumption | 失敗の統一処理、初回を含む最大4試行、秘密非露出、正常生成の完了時間を保証しない。 |
-| 初期設計 | `design/architecture.md`、DEC-ARCH-001〜003 | approved | Server側外部I/O、設定注入、repository境界。 |
-| 先行Feature契約 | `features/FEAT-001/design/http-contract.md`、`features/FEAT-001/implementation-handoff.yaml` | approved / ready | 管理read/mutation guard、session idle期限更新、migration・composition基盤。 |
-| Feature Decision | `features/FEAT-002/decisions/DEC-FEAT-001.md`、`DEC-FEAT-002.md` | approved (L3) | 候補所有、同期HTTP、UUID、HTML合格条件。 |
-| 実行隔離Decision | `features/FEAT-002/decisions/DEC-FEAT-003.md` | approved (L3) | 別OS service accountのprivate local IPC broker、双方向の秘密分離。 |
-| shutdown Decision | `features/FEAT-002/decisions/DEC-FEAT-004.md` | approved (L3) | brokerのadmission/registry/process group、`shutdown_rejected`とadmit済み中断の区別、retryなし終端。 |
+| topology | DEC-FEAT-010 選択肢A、DEC-ARCH-006 | brokerはBackend–broker内部networkとbroker/proxy専用の第二`internal: true` networkだけ、proxyだけが第二networkと外部到達可能networkへ参加する。Backend、Frontend、Browser、PostgreSQLとbrokerは外部到達可能networkへ参加しない。 | explicit |
+| allowlist | DEC-FEAT-010、DEC-ARCH-006 | proxyは`auth.openai.com`かつTCP 443の完全一致CONNECTだけを受理する。 | explicit |
+| 拒否規則 | DEC-FEAT-010、DEC-ARCH-006 | IP literal、別host、別port、suffix/wildcard、非CONNECT、非global DNS解決を拒否し、DNS解決・外部接続はproxyだけが行う。解決先が非globalなら拒否し、DNS再解決・redirectでの迂回を許可しない。 | explicit |
+| direct/fallback禁止 | DEC-FEAT-010、DEC-ARCH-006 | brokerは固定proxy endpointだけを使い、利用者入力・環境例外・直接接続・proxy迂回fallbackを持たない。 | explicit |
+| host・他component拒否 | DEC-FEAT-010、DEC-ARCH-006 | proxy/broker portはhost publishせず、他componentのproxy接続とbrokerへの到達を拒否する。Backend–brokerは従来どおりmTLSだけである。 | explicit |
+| mTLS・credential隔離 | DEC-ARCH-006、cross-cutting concerns | proxyは内部mTLS channelを置換せず、用途別TLS secretとbroker専用credential volumeを分離し、Backendはcredentialをread/mountしない。 | explicit |
+| 非露出 | DEC-FEAT-010、cross-cutting concerns、管理者認証 | proxy log、HTTP、DB、監査、fixture、Browserへpayload、credential、URL query、device user code、tokenを出さない。URL/codeは開始201応答と画面メモリだけに限定する。 | explicit |
+| failure mapping | DEC-ARCH-006、管理者認証 | proxy停止、allowlist拒否、DNS/TLS/CONNECT失敗は、短命値・credential・詳細を返さない`codex_authentication_unavailable`（503）へ収束し、fallbackしない。 | explicit |
+| allowlist変更管理 | DEC-FEAT-010、technology constraints | `auth.openai.com:443`以外の追加・変更、規則緩和は別L3承認を要する。 | explicit |
+| 検証可能性 | DEC-FEAT-010、DEC-ARCH-006、テスト戦略 | 隔離conformanceでproxy経由の開始成功、direct egress・host publish・他component・許可外CONNECT・DNS/redirect/環境例外の拒否、停止・DNS/TLS/CONNECT失敗時の503とfallbackなしを実測する。 | explicit |
 
-未承認のL3/L4 Decisionは検出しなかった。IPC transport、内部package・symbol・test helperは、承認済みのprivate local IPC、OS権限、入出力制限を満たす限りImplementation領域の選択である。
+### 資料間整合と反証結果
 
-## 契約根拠トレーサビリティ
+- Initial Design、Feature Design、配備図、実行時設定、mTLS channel、control-plane、テスト戦略のいずれにも、brokerを外部到達可能networkへ直接参加させる記述、任意host/port、proxy以外の外部経路、host publish、proxy利用のfallbackは残っていない。
+- DNSの検証をbrokerへ委ねず、proxyだけが解決・接続し、非global解決結果、再解決、redirectを拒否するため、名前allowlistだけを検査して別到達先へ接続する経路は設計上許可されていない。
+- proxy追加はBackend–brokerのmTLS identity、plane別allowlist、credential volume/TLS secretの分離を緩めず、control-planeの503は安全な既存error codeへ限定される。短命値・credential・詳細な接続失敗をHTTP/ログ/監査へ複製する矛盾は確認されなかった。
+- 実装前smokeは既存のdevice-auth実現可能性だけであり、proxyの強制・拒否規則を証明済みと扱っていない。実装後の隔離conformanceに正・負の観測項目が揃っているため、実装者へsecurity判断を委ねずに検証できる。
 
-| 契約領域 | 設計上の契約 | 根拠の判定 | 監査結果 |
-| --- | --- | --- | --- |
-| 管理HTTP | 同期POST/GET、UUID、201/422、FEAT-001 guard、候補HTML非露出 | explicit / derived | `http-contract.md`、operation、画面、DB資料で整合する。 |
-| 永続化・transaction | request・admit済みattempt・candidate、T1〜T4、候補不変 | derived | REQ/BR、DEC-ARCH-003、FEAT-001と整合する。外部I/O中にDB transactionを保持しない。 |
-| request-only T4 | `shutdown_rejected`では新しいattempt行を作らず、既存の0〜3件のT2履歴を変えず、requestだけを終端化する | explicit | DEC-FEAT-004 L2補正、`database-schema.md`、operation、POST契約、TASK-002-01/03、test strategyで一致する。 |
-| attempt付きT4 | 4回目またはadmit済みattemptのshutdown中断ではfailed attemptとrequestを同一transactionで終端化する | explicit | DEC-FEAT-004、DB access map、operation、TASK-002-01/03、POST契約で一致する。 |
-| admission / retry / shutdown | brokerだけが直列化点を持つ。close先行は`shutdown_rejected`、admit先行は一回だけの中断結果であり、POSTだけがT4形態を選び、いずれもretryしない | explicit | DEC-FEAT-004、adapter契約、operationの責務表、tasks/handoffで一致する。 |
-| 実行・認証分離 | Go Serverはprivate IPC client、brokerが別OS accountでCodex認証、固定argv、workdir、process groupを所有する | explicit | DEC-FEAT-003、runtime、adapter契約、Feature設計で整合する。 |
-| 公開・秘密 | 同一origin JSON、`no-store`、候補HTML・prompt・内部ID・外部詳細・秘密値を非露出 | explicit / derived | HTTP、runtime、adapter、画面、test strategyで整合する。 |
-| TASK-002-02の責務 | private IPC、admission、registry、process cleanup、HTMLまたは安全な結果一回だけ | explicit | adapter契約、TASK-002-02、handoff、adapter contract testがDB/T4/retry/HTTPを明示的に対象外とする。 |
-| TASK-002-01/03の責務 | TASK-002-01は両T4とrollbackをtransactionで検証し、TASK-002-03はbroker結果のPOST写像、retry停止、422/500、HTTP切断後継続を検証する | explicit | operationの責務表、tasks/handoff、test strategyで一致する。 |
+### 判定
 
-## 資料間整合の監査
+**判定: pass**
 
-- `design.md`、adapter、runtime、HTTP、operation、DB、test strategyは、Go Serverがprivate IPC endpointだけを検証し、brokerが実行可能ファイル・workdir・Codex資格情報・子processを所有する点で整合する。Go Serverがapp-serverを直接起動する記述は検出しなかった。
-- `shutdown_rejected`とadmit済みshutdown中断の永続化契約は、request-only T4とattempt付きT4を明確に分け、公開HTTPではいずれもretryなしの422 `generation_failed`へ収束する。公開I/O、DB field、状態遷移、rollback、秘密非露出に未解決の矛盾は検出しなかった。
-- R-001補正後、adapter contract/testのclose先行ケースはprocess未起動・registry未登録と`shutdown_rejected`だけを観測する。DB attempt/T4、retry、HTTP status、DB書込み失敗、HTTP切断後の継続は対象外であり、TASK-002-01/03とtest strategyへ移管済みである。brokerにDB観測またはT4選択を委ねる記述は検出しなかった。
-- 管理画面の到達・退出、loading／success／failure／`running`、POST/GET、候補HTMLと秘密の非露出は、要件からFeature設計、画面、operation、HTTPへ追跡できる。隔離表示はFEAT-005の共同受入れ条件であり、当Featureの範囲外として一貫している。
-- 同期済みの`tasks.md`と`implementation-handoff.yaml`は、現行Decision・詳細設計・review/承認状態を`stale_pending_re_review`として正しく参照し、未承認契約を追加していない。
-
-## 反証的確認
-
-- shutdown先行を通常の`generation_unavailable`としてretryする案は、停止後の新規process起動を許すためDEC-FEAT-004に反する。設計の`shutdown_rejected`終端は妥当である。
-- brokerがfailed attemptを合成する案は、request-only T4が外部interactionなし・新しいattempt行なしである契約と、DB/T4がGenerationStoreとPOSTの責務である境界に反する。設計はこれを許可していない。
-- adapter contract testがDB履歴またはT4書込み失敗を観測する案は、brokerの所有範囲を越える。現行資料はこれらをTASK-002-01のPostgreSQL integrationとTASK-002-03のusecase/POST integrationへ配置しており、矛盾を解消している。
-- cleanupの5秒はshutdown時の猶予であり、正常generationのdeadlineではない。NFR-006との矛盾はない。
-
-## 総合判定と次のゲート
-
-**pass**。R-001補正後、公開HTTP、request-only/attempt付きT4のDB契約、retry停止、秘密隔離、brokerのadmission/cleanup、Task/handoffの責務境界は、正規要件と承認済みDecisionに整合する。実装者またはTaskへ仕様再設計を委ねる未解決事項は検出しなかった。
-
-次のゲートは **implementation-readiness-review**。handoffを実装可能にするには、その独立監査のpassと利用者による詳細設計の明示承認、通常のDesign Readiness Audit・handoff最終化が必要である。
+DEC-FEAT-010選択肢AのL3承認範囲は、Initial DesignとFEAT-002詳細設計へ矛盾なく具体化されている。公開・運用契約に未承認の仮定は残らず、allowlistの拡張、proxy規則の緩和、broker direct egressを実装判断へ委ねていない。実装開始前の次ゲートはimplementation-readiness-reviewであり、proxy実装の実測conformanceは実装受入の必須条件である。

@@ -2,7 +2,7 @@
 
 ## 目的とI/O
 
-画面再読込み時に、認証済み管理者へ一つの生成要求の最終記録を再表示する読取りoperationである。入力はpathのUUID `id`だけで、出力は[HTTP契約](../http-contract.md)のresource representationである。候補HTML本文や外部詳細は返さない。
+結果routeの初期表示および再読込み時に、認証済み管理者へ一つの生成要求の記録を表示するための唯一の読取りoperationである。入力はpathのUUID `id`だけで、出力は[HTTP契約](../http-contract.md)のresource representationである。POSTの201/422応答本文は結果表示に使わず、このGETが完了してから成功・最終失敗・`running`を表示する。候補HTML本文や外部詳細は返さない。
 
 | 条件 | HTTP結果 | DB / 外部I/O |
 | --- | --- | --- |

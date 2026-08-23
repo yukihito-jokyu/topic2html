@@ -2,21 +2,22 @@ feature:
   id: FEAT-002
   name: 解説HTMLの生成と失敗復旧
   planning_status: implementation_ready
+  user_design_approval: "2026-08-22: 利用者が更新後詳細設計を明示承認"
 requirements:
   - id: REQ-001
-    obligation: 管理者が自然言語のtopicと任意の表現指示で初回生成を依頼できる。
+    obligation: 管理者がtopicと任意instructionsで初回生成を依頼できる。
   - id: REQ-002
     obligation: 有効な初回生成にはtopicを含める。
   - id: REQ-003
-    obligation: 初回生成では表現方法・重点などのinstructionsを任意で含められる。
+    obligation: 初回生成ではinstructionsを任意で含められる。
   - id: REQ-004
-    obligation: 初期リリースの生成にはCodex app-serverを使う。
+    obligation: 生成にCodex app-serverを使う。
   - id: REQ-005
-    obligation: 結果を候補化する前にHTML形式を機械的に検証する。
+    obligation: HTML形式合格結果だけを候補化する。
   - id: REQ-006
-    obligation: 形式合格候補の隔離表示確認はFEAT-005との共同受入れ条件として追跡する。
+    obligation: 形式合格candidateの隔離表示確認はFEAT-005との共同受入条件として追跡する。
   - id: REQ-007
-    obligation: 合格済み版だけを修正元に、新しい候補を生成できる。
+    obligation: 合格済み版を修正元に新しい候補を生成できる。
   - id: REQ-008
     obligation: 修正生成にも初回と同じHTML検証を行う。
   - id: REQ-009
@@ -24,143 +25,228 @@ requirements:
   - id: REQ-010
     obligation: 初回に加え最大3回の再生成で停止する。
   - id: REQ-011
-    obligation: 全試行失敗後に最終エラーを表示して停止する。
+    obligation: 全試行失敗後に安全な最終エラーを表示して停止する。
   - id: REQ-012
-    obligation: 自動処理終了後に新しい生成処理を開始できる。
+    obligation: 終了後に新しい生成処理を開始できる。
   - id: REQ-013
     obligation: 各生成試行の結果を記録する。
   - id: REQ-014
     obligation: 次の対応を判断できる安全な失敗要約を表示する。
-  - id: REQ-026
-    obligation: 事前登録済みGoogleメールアドレスの管理者だけに操作を限定する。
-  - id: REQ-027
-    obligation: 管理者以外による生成・管理操作を拒否する。
+  - id: REQ-031
+    obligation: 許可済み管理者が自分のCodex利用資格のあるChatGPT/Codex accountでdevice authorizationを行い、外部accountの本人照合・対応付けは行わない。
+  - id: REQ-032
+    obligation: 未認証または許可メール外の利用者はsubscription認証操作を行えない。
+  - id: REQ-033
+    obligation: 未完了、失効、取消、検証不能時に生成を安全に停止する。
+  - id: REQ-034
+    obligation: 許可済み管理者がcredentialを含まない安全な生成可否と認証状態を確認できる。
 business_rules:
   - id: BR-002
-    obligation: 対象外トピックをアプリ独自に分類せず、生成基盤の制約は通常の生成失敗として扱う。
+    obligation: 生成基盤の制約は通常の生成失敗として扱う。
   - id: BR-003
-    obligation: HTML形式に合格した出力だけを候補として保存する。
+    obligation: HTML形式合格出力だけを候補として保存する。
   - id: BR-004
-    obligation: HTML検証不合格出力を候補、タグ、掲載場所、公開の対象にしない。
+    obligation: HTML検証不合格出力を候補・公開対象にしない。
   - id: BR-005
-    obligation: 自動再生成は初回に加えて最大3回で終了する。
+    obligation: 自動再生成は初回に加え最大3回で終了する。
   - id: BR-016
-    obligation: 失敗要約に内部ログ、資格情報、秘密値、内部データを含めない。
+    obligation: 安全な失敗要約に内部ログ、資格情報、秘密値、内部データを含めない。
+  - id: BR-017
+    obligation: brokerがdevice authorizationで確立したcurrent credential一組だけを共有実行状態として扱う。
+  - id: BR-018
+    obligation: 許可済み管理者本人が自分のCodex利用資格のあるChatGPT/Codex accountでdevice authorizationを完了する。
+  - id: BR-019
+    obligation: 認可は許可メールだけで判定し、外部account識別子を取得・保存・照合しない。
+  - id: BR-020
+    obligation: Google credential/sessionをCodex credentialへ転用せず、Codex credential・認可code・tokenを禁止先へ渡さない。
 logical_areas:
-  - POST/GETが再利用する生成要求のmigration・永続化基盤
-  - generation operationが再利用するprivate IPC execution broker・Codex app-server外部境界
-  - POST operationに必要な生成制御、管理mutation、画面送信、検証
-  - GET operationに必要な要求記録読取り、管理read、結果再表示、検証
+  - 生成記録、candidate不変性、最小認証監査
+  - broker専用実行境界、credential隔離、Docker内部相互TLS
+  - data-plane、認証control-plane、read-only availability plane
+  - 管理者の認証開始・状態照会・取消・再認証
+  - 生成要求の作成・取得と管理画面
+  - 生成可否確認と安全な状態表示
+  - broker限定egress proxy、外部到達先allowlist、network隔離と拒否検証
+  - 隔離環境の実subscription・実生成・fail-closed conformance
 tasks:
   - id: TASK-002-01
-    purpose: 生成要求、admit済み試行履歴、候補、attempt付き／request-only T4のtransaction・rollback・read-only取得を提供する共通基盤。
-    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-01-生成要求のmigration永続化基盤を実装検証する
-    depends_on:
-      - FEAT-001 implementation completion
+    purpose: 生成記録と個人・管理session・外部identityを含まない最小認証監査をtransaction契約で永続化する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-01-生成記録と最小認証監査を永続化する
+    depends_on: [TASK-001-03]
   - id: TASK-002-02
-    purpose: Go Serverから分離したexecution broker、private local IPC、admission、稼働attempt registry、各attemptのCodex app-server process group cleanupを所有し、HTML本文または安全な結果を一回だけ返す共通基盤。
-    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-02-codex-execution-brokerapp-server-adapter基盤を実装検証する
-    depends_on:
-      - FEAT-001 Server composition foundation
+    purpose: Backendとbrokerを別containerに隔離し、固定official Codex artifactのlinux/arm64単一供給、Docker内部相互TLS、credential/secret分離を提供する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-02-broker実行境界と相互tls配備を提供する
+    depends_on: [TASK-001-01]
   - id: TASK-002-03
-    purpose: POST /admin/generation-requestsを、入力から生成制御、broker結果のT2／二形態T4写像、retry停止、T1〜T4 DB書込み失敗の500化、HTTP client切断後の継続、HTML検証、422を含むHTTP応答、画面送信、operation固有検証までend-to-endで提供する。
-    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-03-post-admingeneration-requests-をend-to-endで実装検証する
-    depends_on:
-      - TASK-002-01
-      - TASK-002-02
-      - FEAT-001 management mutation guard
+    purpose: brokerが固定linux/arm64 Codex CLIを用いてdata/control/availabilityの三つのplane、Codex実行、readiness、single admission、fail-closedを所有する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-03-brokerの三つのplaneと実行状態を提供する
+    depends_on: [TASK-002-02]
   - id: TASK-002-04
-    purpose: GET /admin/generation-requests/{id}を、入力からread-only取得、HTTP応答、結果再表示、operation固有検証までend-to-endで提供する。
-    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-04-get-admingeneration-requestsid-をend-to-endで実装検証する
-    depends_on:
-      - TASK-002-01
-      - TASK-002-03
-      - FEAT-001 management read guard
+    purpose: 許可済み管理者全員が外部account本人照合なしにdevice authorizationを安全に開始・状態確認・取消・再認証できる。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-04-管理者codex認証operationを提供する
+    depends_on: [TASK-002-01, TASK-002-03, TASK-001-05]
+  - id: TASK-002-05
+    purpose: 初回/修正生成、最大4試行、HTML検証、生成要求作成、結果resourceへの遷移を提供する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-05-生成要求の作成operationを提供する
+    depends_on: [TASK-002-01, TASK-002-03, TASK-001-05]
+  - id: TASK-002-06
+    purpose: 生成要求をread-onlyで取得し、結果画面のmount/reload後の表示を提供する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-06-生成要求の取得operationを提供する
+    depends_on: [TASK-002-01, TASK-002-03, TASK-001-05]
+  - id: TASK-002-07
+    purpose: 許可済み管理者へ副作用なくavailable/unavailableだけを返す生成可否確認を提供する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-07-安全な生成可否確認operationを提供する
+    depends_on: [TASK-002-03, TASK-001-05]
+  - id: TASK-002-09
+    purpose: brokerのdevice authorization外部通信を固定HTTPS CONNECT proxyの`auth.openai.com:443`完全一致allowlistへ限定し、三network隔離、direct egress/fallback拒否、DNS global到達先検査、秘密非露出、正負のcredential不要結合確認を提供する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-09-broker限定egress-proxyを提供する
+    depends_on: [TASK-002-02, TASK-002-03, TASK-002-04]
+  - id: TASK-002-08
+    purpose: Apple Silicon Mac上でnativeに実行するlinux/arm64固定CLI image、broker限定egress proxy、実subscription、相互TLS、volume/secret隔離、最小実生成、失効時fail-closedを隔離環境で確認する。
+    acceptance_criteria_reference: features/FEAT-002/tasks.md#task-002-08-隔離環境で実装完了条件を確認する
+    depends_on: [TASK-002-01, TASK-002-02, TASK-002-03, TASK-002-04, TASK-002-05, TASK-002-09]
 acceptance_criteria:
-  source: tasks.mdの各Task受け入れ基準およびdesign/test-strategy.md
-  feature_complete:
-    - 管理者が初回または合格済み版を修正元とする生成を開始でき、HTML形式合格済みの最初の結果だけが不変候補として保存される。
-    - admit済みの取得不能とHTML形式不合格を同じフローで最大4試行まで記録し、成功時に停止する。`shutdown_rejected`はattemptを作らずrequest-only T4で、admit済みshutdown中断はattempt付きT4で終端し、いずれも候補を作らず安全な要約で終了する。
-    - POST/GETの同一origin管理API、PostgreSQL状態・transaction、Codex app-server外部境界、管理画面が承認済みcontractに一致し、候補HTML・秘密・外部詳細を露出しない。
-    - DB書込み障害、HTTP切断、shutdown、認証・Origin・CSRF障害に安全に収束し、管理者は失敗後に新規要求を開始できる。
-    - unit、実PostgreSQL integration、adapter contract、HTTP、UI、E2Eで設計された受入れ条件を検証する。
+  - id: AC-002-01
+    obligation: 生成と監査の永続化がschema、migration、transaction、禁止情報非保持を満たす。
+  - id: AC-002-02
+    obligation: broker隔離と相互TLSが許可clientだけを接続し、DEC-FEAT-009のlinux/arm64固定official artifact、architecture allowlist、解凍前SHA-256検証、base digest、root所有・非root実行、credential/secretの最小権限、取得失敗時fail-closedを満たす。
+  - id: AC-002-03
+    obligation: brokerの三つのplaneがoperation・情報・副作用を分離し、DEC-FEAT-009のlinux/arm64固定CLIのversion確認、login再検証、app-server readinessのいずれかを検証できないとき生成を拒否する。
+  - id: AC-002-04
+    obligation: 認証operationがread/mutation guardを分離し、本人照合なしで短命値と最小監査を安全に扱う。
+  - id: AC-002-05
+    obligation: 生成作成operationが最大4試行、candidate不変性、T1〜T4、安全な結果resourceへの遷移を満たす。
+  - id: AC-002-06
+    obligation: 生成取得operationがread-onlyで安全な結果表示を提供する。
+  - id: AC-002-07
+    obligation: 生成可否確認が副作用なく安全な二値だけを返す。
+  - id: AC-002-08
+    obligation: Apple Silicon Macでhost CPU、Docker Server、短命linux/arm64 containerのnative実行を確認した後、`--platform=linux/arm64`のcredentialなし単一image build、固定version、app-server probeを確認し、隔離環境で固定CONNECT proxy経由の実subscription・実生成・失効時fail-closed・秘密非露出を確認してconformance reviewがpassする。broker direct egress、他componentのproxy利用、proxy host publish、許可外CONNECT、非global DNS、proxy停止、DNS/TLS/CONNECT失敗は拒否され、安全な503とfallbackなしを実測する。linux/amd64、Intel Mac、QEMU/emulation、Buildx multi-platform manifestは受入対象にしない。
+  - id: AC-002-09
+    obligation: DEC-FEAT-010選択肢Aに従い、broker専用第二内部network、proxyだけの外部到達可能network、固定proxy環境設定、`auth.openai.com:443`完全一致CONNECT、proxyによるDNS解決と非global到達先拒否、broker direct egress/fallback拒否、proxyのhost非公開、他component拒否、payload・credential・短命値・token非露出を提供し、credential不要の正負結合確認を通過する。
+issue_tracking:
+  - task_id: TASK-002-01
+    issue_state: completed
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-001-03]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-01]
+  - task_id: TASK-002-02
+    issue_state: completed
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-001-01]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-02]
+  - task_id: TASK-002-03
+    issue_state: completed
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-002-02]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-03]
+  - task_id: TASK-002-04
+    issue_state: completed
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-002-01, TASK-002-03, TASK-001-05]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-04]
+  - task_id: TASK-002-05
+    issue_state: completed
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-002-01, TASK-002-03, TASK-001-05]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-05]
+  - task_id: TASK-002-06
+    issue_state: created
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/106
+    dependency_task_ids: [TASK-002-01, TASK-002-03, TASK-001-05]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-06]
+  - task_id: TASK-002-07
+    issue_state: creation_required
+    issue_ref: null
+    dependency_task_ids: [TASK-002-03, TASK-001-05]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-07]
+  - task_id: TASK-002-09
+    issue_state: created
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-002-02, TASK-002-03, TASK-002-04]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-09]
+  - task_id: TASK-002-08
+    issue_state: created
+    issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+    dependency_task_ids: [TASK-002-01, TASK-002-02, TASK-002-03, TASK-002-04, TASK-002-05, TASK-002-09]
+    dependency_issue_refs: ["https://github.com/yukihito-jokyu/topic2html/issues/105"]
+    acceptance_criteria_refs: [AC-002-08]
+next_action:
+  action: implement_issue
+  task_id: TASK-002-09
+  issue_ref: https://github.com/yukihito-jokyu/topic2html/issues/105
+  rationale: "DEC-FEAT-010選択肢Aの実装は、既にcompletedのTASK-002-02、TASK-002-03、TASK-002-04へ追記せず、#105で追跡するTASK-002-09として分離する。TASK-002-09の全依存Taskはcompletedであり、#105内で次に実施する唯一のTaskとする。TASK-002-08はTASK-002-09完了後に固定proxy経由の実subscription conformanceを実施する。#106のTASK-002-06は#105完了後に開始し、TASK-002-07は別の明示承認まで作成しない。"
 constraints:
-  - Go Server、React管理画面、PostgreSQL、Codex app-serverを、承認済みのcmd・handler・usecase・repository・domain境界に従って使用する。
-  - "Go Serverのrepository adapterはprivate local IPC経由でexecution brokerだけを利用する。brokerは各attemptを固定argv `app-server --stdio`、専用空workdir、`approvalPolicy: never`、`sandbox: read-only`の独立process groupとして起動する。"
-  - Go Serverはprivate IPC endpointを起動時fail-fast検証し、brokerは実行可能ファイルとworkdirを起動時fail-fast検証する。両者は別OS service accountで実行し、Codex資格情報はbrokerだけが扱う。Go Serverの秘密はbroker、app-server、IPC payloadへ渡さない。
-  - 外部I/O中にDB transactionを保持せず、T1〜T4のtransaction・rollback規則、最大4回のadmit済み試行、attempt付きT4とrequest-only T4、候補不変性を守る。TASK-002-02のbrokerはDB書込み、T4選択、retry判断、DB書込み失敗、HTTP応答、HTTP client切断後の継続を所有しない。
-  - FEAT-001の管理read/mutation guard、同一origin、JSON、`Cache-Control: no-store`、安全な共通error envelopeを再利用する。
-  - 候補HTML、未検証出力、prompt、CSRF/session値、Codex内部ID・詳細error、資格情報をBrowser、URL、DOM、DB試行記録、安全ログ、fixtureへ出さない。
-  - 正常generationに完了deadlineを置かない。TASK-002-02のbrokerは直列化されたadmission gateと稼働attempt registryを所有し、shutdown後の新規attemptを`shutdown_rejected`として返し、admit済みprocess groupをclose、wait、terminate、wait、kill、reapの順でcleanupして一回だけ安全な結果を返す。TASK-002-03のPOST operationだけが、HTTP client切断後もT1 commit後のServer所有execution contextでbroker結果、retryまたはT4遷移まで継続し、`shutdown_rejected`をrequest-only T4、admit済みshutdown中断をattempt付きT4へ写像し、いずれもretryせず422へ終端する。T1〜T4 DB書込み失敗はretryせず500へ写像する。
+  - Backendとbrokerは別containerとし、Docker内部相互TLSだけで接続する。brokerはhost、ingress、Frontend network、Browserへ公開しない。
+  - Codex homeとcurrent credential一組はbroker専用RW volumeだけに置く。Backend、Browser、PostgreSQL、ログ、fixture、promptはcredential、token、OAuth code、credential pathを扱わない。
+  - Codex CLIはDEC-FEAT-009の`rust-v0.149.0`公式Linux arm64 musl artifactだけをbuild時に取得する。`TARGETOS`はlinux、`TARGETARCH`はarm64だけを受理し、対応URL、SHA-256、Alpine runtime/Go build base digestを同Decisionの固定値に限定する。Apple Silicon Macでhost CPU、Docker Server、短命な`linux/arm64` containerのarchitectureがarm64/aarch64として一致する場合だけ、`--platform=linux/arm64`でnative build・runする。解凍前SHA-256照合、固定version確認、root所有・broker非rootを必須とし、installer直実行、latest、runtime download、起動時upgrade、checksumなし導入、amd64 fallback、QEMU/emulation、Buildx multi-platform manifestを禁止する。
+  - data-plane、認証control-plane、read-only availability planeはmTLS後もallowlist、入力、出力、副作用を分離する。availabilityはavailable/unavailable以外を返さない。
+  - read guardは有効管理session、開始・取消・再認証はtrusted OriginとCSRFも要求する。固定Google sub allowlist、operator role、外部account本人照合・対応付けは導入しない。
+  - readyはbroker内CLI login再検証とapp-server readiness probeの双方成功時だけ成立する。未完了、失効、取消、検証不能、mTLS/protocol異常では生成をfail-closedにする。
+  - device authorizationの外部通信はbroker専用の固定HTTPS CONNECT proxyだけを通す。brokerはBackend–broker内部networkとbroker/proxy専用第二`internal: true` networkだけに参加し、proxyだけが第二内部networkと外部到達可能networkへ参加する。proxyはhostへportをpublishせず、`auth.openai.com:443`完全一致CONNECT以外、IP literal、別host、suffix/wildcard、別port、非CONNECT、非global DNS解決を拒否する。broker direct egress、proxy endpoint・宛先の利用者入力または環境例外、direct fallback、他componentのproxy利用を許可しない。
+  - device user codeとverification URLは開始成功応答と画面メモリだけに限定し、reload、URL/query、Browser storage、DB、ログ、fixture、telemetryへ保存しない。
+  - logout UI/API/control-planeは提供しない。
+  - 最大4試行、candidate不変性、T1〜T4、DB失敗/HTTP切断/shutdownの安全な停止、candidate HTML/内部詳細の非露出を守る。
 approved_decisions:
-  - id: DEC-ARCH-001
-    status: approved
-  - id: DEC-ARCH-002
-    status: approved
-  - id: DEC-ARCH-003
-    status: approved
-  - id: DEC-FEAT-001
-    status: approved
-  - id: DEC-FEAT-002
-    status: approved
-  - id: DEC-FEAT-003
-    status: approved
-  - id: DEC-FEAT-004
-    status: approved
+  - {id: DEC-ARCH-001, status: approved}
+  - {id: DEC-ARCH-002, status: approved}
+  - {id: DEC-ARCH-003, status: approved}
+  - {id: DEC-ARCH-004, status: approved}
+  - {id: DEC-ARCH-005, status: approved}
+  - {id: DEC-ARCH-006, status: approved}
+  - {id: DEC-ARCH-008, status: approved}
+  - {id: DEC-FEAT-001, status: approved}
+  - {id: DEC-FEAT-002, status: approved}
+  - {id: DEC-FEAT-003, status: approved}
+  - {id: DEC-FEAT-004, status: approved}
+  - {id: DEC-FEAT-006, status: approved}
+  - {id: DEC-FEAT-007, status: approved}
+  - {id: DEC-FEAT-008, status: approved}
+  - {id: DEC-FEAT-009, status: approved}
+  - {id: DEC-FEAT-010, status: approved}
 interfaces_and_contracts:
-  architecture_boundaries:
-    reference: design/architecture.md
-    status: complete
-  database_and_migration:
-    reference: features/FEAT-002/design/database-schema.md
-    status: complete
-    summary: migration 003、3 table、制約、index、候補不変trigger、attempt付き／request-only T4を含むT1〜T4、read access mapを定義済み。
-  http:
-    reference: features/FEAT-002/design/http-contract.md
-    status: complete
-    summary: POST/GETのJSON I/O、resource/error field、status、guard、operation別フローチャートとClean Architectureシーケンス図を定義済み。
-  operations:
-    reference: features/FEAT-002/design/operations/
-    status: complete
-    summary: create_generation_requestとget_generation_requestのI/O、状態変更、冪等性、DB access、transaction/rollbackを定義済み。
-  runtime_configuration:
-    reference: features/FEAT-002/design/runtime-configuration.md
-    status: complete
-  codex_app_server_adapter:
-    reference: features/FEAT-002/design/codex-app-server-adapter.md
-    status: complete
-  screen_specification:
-    reference: features/FEAT-002/design/screen-specification.md
-    status: complete
-  test_strategy:
-    reference: features/FEAT-002/design/test-strategy.md
-    status: complete
-  isolation_display:
-    status: not_applicable
-    reason: 候補または版の別origin隔離表示と結合検証はFEAT-005が所有し、REQ-006は共同受入れ条件として追跡する。
-  contract_completeness: complete
+  database: {reference: features/FEAT-002/design/database-schema.md, status: complete}
+  mtls_channel: {reference: features/FEAT-002/design/backend-broker-mtls-channel.md, status: complete}
+  admin_codex_authentication: {reference: features/FEAT-002/design/admin-codex-authentication.md, status: complete}
+  http: {reference: features/FEAT-002/design/http-contract.md, status: complete}
+  codex_adapter: {reference: features/FEAT-002/design/codex-app-server-adapter.md, status: complete}
+  codex_cli_supply: {reference: features/FEAT-002/decisions/DEC-FEAT-009.md, status: complete}
+  device_authorization_egress: {reference: features/FEAT-002/decisions/DEC-FEAT-010.md, status: complete}
+  runtime_and_deployment: {reference: features/FEAT-002/design/runtime-configuration.md, status: complete}
+  screens: {reference: features/FEAT-002/design/screen-specification.md, status: complete}
+  tests: {reference: features/FEAT-002/design/test-strategy.md, status: complete}
 design_readiness_audit:
-  feature_design: completed
-  design_review:
-    reference: features/FEAT-002/design-review.md
-    result: "2026-08-16: R-001補正後の正規要件・承認済みDecision・詳細設計・Task/Handoffを独立監査しpass"
-  implementation_readiness_review:
-    reference: features/FEAT-002/implementation-readiness-review.md
-    result: "2026-08-16: R-001補正後のbroker責務分離、T4二形態、既存基盤を独立監査しpass"
-  user_approval: "2026-08-16: 利用者がR-001補正後の詳細設計を明示承認"
-  contract_completeness: complete
-  required_diagrams: complete
-  operation_documentation_coverage: complete
-  screen_contract: complete
-  executable_foundation: complete
-  executable_foundation_evidence:
-    - design/architecture.md
-    - .ai/workflow/implementation-skills.yaml
-    - features/FEAT-001/implementation-handoff.yaml
-  outcome: 通常のDesign Readiness Auditをpass。R-001補正後の詳細設計、両独立review、利用者承認、Task/Handoffの責務境界を照合済みであり、実装者は製品・公開・security判断を再設計せずに実装できる。
+  performed_at: 2026-08-22
+  result: pass
+  evidence:
+    - features/FEAT-002/design-review.md
+    - features/FEAT-002/implementation-readiness-review.md
+    - .ai/workflow/state.yaml: 2026-08-22 user approval
+    - DEC-ARCH-005
+    - DEC-ARCH-008
+    - DEC-FEAT-007
+    - DEC-FEAT-008
+    - DEC-FEAT-009
+  findings:
+    - 本人照合・対応付けを行わない境界、最小監査、read/mutation guard、三つのplane、相互TLS、fail-closedが詳細設計で固定されている。
+    - DEC-FEAT-009はDEC-FEAT-008の対象architecture、artifact/base digest、CI・conformance対象を置換する。TASK-002-02、03、08とAC-002-02、03、08はlinux/arm64の固定official artifact、SHA-256、base digest、allowlist、解凍前照合、非root、更新時L3承認へ再整合済みである。
+    - 実subscriptionによる生成・失効・相互TLS拒否は未決設計ではなくTASK-002-08とimplementation conformance reviewの必須受入条件である。
+    - fresh implementation-readiness-reviewのreturn_to_task_breakdownに対し、既存Issue #105を維持したままTASK-002-02、TASK-002-03、TASK-002-08の受入追跡を単一linux/arm64 targetへ再整合した。TASK-002-02/03は独立implementation conformance reviewを通過済みとしてcompletedに記録し、依存順で次の実装対象をTASK-002-04の一件に固定した。
+    - Apple Silicon Mac上のnative判定、単一image build/version/app-server probe、実subscription conformanceは#105完了条件である。linux/amd64、Intel Mac、QEMU/emulation、Buildx multi-platform manifestは受入対象ではない。TASK-002-08は未完了として維持する。
+    - DEC-FEAT-010選択肢Aの承認済みproxy契約はTASK-002-09とAC-002-09へ追跡し、TASK-002-08はTASK-002-09へ依存する。#105を維持し、実装対象はTASK-002-09、実subscription conformanceは後続TASK-002-08へ分離する。
+  implementation_readiness_review_result: pass
+  outcome: implementation_ready
 out_of_scope:
-  - 合格候補の採用、version・content・公開状態の管理、VersionSourceの実装（FEAT-003）
-  - 候補または版の別origin隔離表示、隔離表示の結合E2E（FEAT-005）
-  - タグ・掲載場所の管理（FEAT-004）
-  - Codex app-serverの認証方式、配備先、隔離originの具体Hostの選定
-  - 承認済み責務境界を満たす内部file path、symbol、framework API、library固有実装、局所コード構造
+  - candidateの採用、version/content/公開状態、VersionSource（FEAT-003）
+  - candidateまたは版の別origin隔離表示と共同E2E（FEAT-005）
+  - タグ・掲載場所（FEAT-004）
+  - credentialのBrowser/Backend中継、外部account本人照合・対応付け、公開logout
+  - 承認済み契約を満たす内部file path、symbol、framework/library API、secret providerの具体表現

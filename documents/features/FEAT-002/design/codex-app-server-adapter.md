@@ -1,12 +1,16 @@
 # Codex app-server adapter 契約
 
+> 状態: [DEC-FEAT-006](../decisions/DEC-FEAT-006.md)により、device authorizationで確立したChatGPT account/subscriptionのcurrent credentialとCodex homeはbroker専用container/永続volumeだけが扱い、Backendとbrokerは別containerとする。許可済み管理者向けdevice authorization control-planeではbrokerだけがCLI出力・完了・credential保存を所有する。same-host private local IPC・別OS service accountは採用しない。CLI実機でdevice authorization、broker volumeを跨ぐlogin状態再利用、app-server起動継続を確認済みである。実生成・失効時fail-closed・内部channelはbroker実装後の受入で検証する。固定argv、入力/出力制限、app-server wire、admission、cleanupの論理責務はこのcontainer境界で維持する。
+
 ## 所有範囲
 
-`CandidateGeneration`のCodex adapterは、Go Server内ではexecution brokerのclientとして動作する。brokerはGo Serverと異なるOS service accountで一つのgeneration attemptごとに一つのapp-server子processを所有し、stdio接続・thread・turnをattempt間で再利用しない。同時のHTTP要求はそれぞれ独立した実行を持ち、brokerは他要求のstdioへmessageを多重化しない。
+`CandidateGeneration`のCodex adapterは、Backend内ではexecution brokerのclientとして動作する。brokerはBackendと別containerで一つのgeneration attemptごとに一つのapp-server子processを所有し、stdio接続・thread・turnをattempt間で再利用しない。同時のHTTP要求はそれぞれ独立した実行を持ち、brokerは他要求のstdioへmessageを多重化しない。
 
 brokerだけが、設定済み絶対実行可能ファイルを固定argv `app-server --stdio`で起動する。利用者入力、topic、instructions、version本文、環境由来の値をargv、cwd、環境変数へ追加しない。Go Serverのadapterはapp-serverの認証値を読み取らない。Go ServerのGoogle OAuth secret、PostgreSQL接続、CSRF保護鍵、管理session情報をbrokerまたはapp-server実行環境へ継承する起動は許可しない。
 
-Go Serverとbrokerは、外部networkへ公開しないprivate local IPCだけで接続する。brokerはOS所有者・modeでGo Serverだけをclientに許可し、Go Serverのadapterには完成済みpromptを一attempt分だけ渡す操作と、HTML本文または`generation_unavailable`だけを返す結果を提供する。brokerは任意command・argv・cwd・環境・認証path・JSON-RPC ID・外部詳細errorをclientに受け取らせず返さない。promptはCodex認証情報、Google OAuth secret、PostgreSQL接続、CSRF保護鍵、管理session情報を含めない。
+Backendとbrokerは、[Backend–broker mTLS channel](backend-broker-mtls-channel.md)で定めるDocker内部TCP+mTLSだけで接続する。data-planeのBackend adapterには完成済みpromptを一attempt分だけ渡す操作と、HTML本文または`generation_unavailable`、`shutdown_rejected`だけを返す結果を提供する。brokerは任意command・argv・cwd・環境・認証path・JSON-RPC ID・外部詳細errorをclientに受け取らせず返さない。promptはCodex認証情報、Google OAuth secret、PostgreSQL接続、CSRF保護鍵、管理session情報を含めない。
+
+認証済み管理者向けの可否確認には、上記data-planeとauthentication control-planeのどちらとも別のread-only availability queryを設ける。このqueryが返せるのは`available`または`unavailable`だけである。brokerは既に保持する安全なready判定とbroker lifecycleを読むだけで、credentialを読出し・検証・更新せず、CLI、app-server、Codex identity provider、子process、registry entryを起動しない。認証詳細状態、試行ID、URL/code、credential path、CLI/app-server error、reason分類はBackendへ返さない。queryの呼出しはDB監査・生成request・attemptを作らず、内部channel以外へ公開しない。
 
 ## 固定wireと実行制約
 
@@ -78,4 +82,4 @@ shutdownで中断した稼働attemptは一回だけ`generation_unavailable`と�
 
 ## adapter contract test
 
-決定的test doubleは、private IPCの許可client・入力/出力制限、起動単位、`initialize`→`initialized`→`thread/start`→`turn/start`の送信順、固定params、request ID・thread response ID・turn response ID・item IDの一致、`turn/start` responseからthread IDを読まないこと、開始response前に届く保留notificationの再照合、candidate選択、admission gate、close/wait/terminate/kill/reap順を観測できなければならない。少なくとも、正常な単一agentMessage（started/delta/completedを含む）、複数agentMessage、空agentMessage、tool item、初期化response不正、thread/turn response前後のnotification、telemetry、分類可能/分類不能error、turn失敗、notification IDまたは順序不一致、stdio途中終了、shutdownとadmissionの競合でclose先行ならprocess/registry entryなしで`shutdown_rejected`、admit先行なら一回だけ中断結果とgroup cleanupを再現する。DB行、T4、retry、HTTP client切断後のServer継続、HTTP status、DB書込み失敗は観測・検証対象に含めない。
+決定的test doubleは、deployment内部channelの許可client・入力/出力制限、起動単位、`initialize`→`initialized`→`thread/start`→`turn/start`の送信順、固定params、request ID・thread response ID・turn response ID・item IDの一致、`turn/start` responseからthread IDを読まないこと、開始response前に届く保留notificationの再照合、candidate選択、admission gate、close/wait/terminate/kill/reap順を観測できなければならない。少なくとも、正常な単一agentMessage（started/delta/completedを含む）、複数agentMessage、空agentMessage、tool item、初期化response不正、thread/turn response前後のnotification、telemetry、分類可能/分類不能error、turn失敗、notification IDまたは順序不一致、stdio途中終了、shutdownとadmissionの競合でclose先行ならprocess/registry entryなしで`shutdown_rejected`、admit先行なら一回だけ中断結果とgroup cleanupを再現する。DB行、T4、retry、HTTP client切断後のServer継続、HTTP status、DB書込み失敗は観測・検証対象に含めない。

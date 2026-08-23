@@ -8,6 +8,7 @@
 | ------------------------------------- | ----------------------------------------------- | ----------------------------------------------------- |
 | `POST /admin/generation-requests`     | 認証済みsession、信頼済みOrigin、`X-CSRF-Token` | 未認証401、Origin/CSRF不正403、session store障害503。 |
 | `GET /admin/generation-requests/{id}` | 認証済みsession                                 | 未認証401、session store障害503。                     |
+| `GET /admin/generation-availability`  | 認証済みsession                                 | 未認証401、session store障害503。broker到達不能・状態不明・応答形式不正は共通失敗ではなく200 `unavailable`。 |
 
 共通失敗はFEAT-001のerror envelopeとcodeをそのまま使う。本文・URL・ログに候補HTML、CSRF token、session値、Codexの内部IDを含めない。
 
@@ -27,8 +28,13 @@ flowchart TD
   I -->|はい| K[生成要求を実行]
   H -->|いいえ| K
   K -->|HTML形式合格| L[201とrequest resourceを返す]
-  K -->|4回すべて失敗| M[422 generation_failedを返す]
-  K -->|DB永続化不能| N[500共通安全errorを返す]
+  K -->|shutdown先行でadmission拒否| M[T4 request-onlyでrequestだけを終端化]
+  M --> O[422 generation_failedを返す]
+  K -->|admit済みattemptがshutdownで中断| N[T4 attempt付きでattemptとrequestを終端化]
+  N --> O
+  K -->|4回すべて失敗| P[T4 attempt付きでattemptとrequestを終端化]
+  P --> O
+  K -->|DB永続化不能| Q[500共通安全errorを返す]
 ```
 
 ## POST `/admin/generation-requests` のClean Architectureシーケンス図
@@ -69,21 +75,30 @@ sequenceDiagram
         H-->>UI: 500
       else T1を確定
         DB-->>S: committed
-        loop 最大4回、最初の合格で停止
-          U->>G: HTMLを生成
-          G->>C: app-server interaction
-          C-->>G: HTMLまたは安全な失敗
-          G-->>U: HTMLまたは失敗分類
-          U->>D: HTML形式と再試行可否を判定
-          alt 形式合格
-            U->>S: T3を確定
-            S->>DB: succeeded attempt、candidate、request成功
-          else 1から3回目の失敗
-            U->>S: T2を確定
-            S->>DB: failed attempt
-          else 4回目の失敗
-            U->>S: T4を確定
-            S->>DB: failed attemptとrequest失敗
+        loop 最大4回のadmission要求、最初の合格または終端失敗で停止
+          U->>G: 次attemptのadmissionとHTML生成を要求
+          alt shutdownがadmissionより先
+            G-->>U: shutdown_rejected（外部interaction・attemptなし）
+            U->>S: T4 request-onlyを確定
+            S->>DB: request失敗だけを保存
+          else admit済み
+            G->>C: app-server interaction
+            C-->>G: HTMLまたは安全な失敗
+            G-->>U: HTMLまたは失敗分類
+            U->>D: HTML形式と再試行可否を判定
+            alt 形式合格
+              U->>S: T3を確定
+              S->>DB: succeeded attempt、candidate、request成功
+            else shutdownで中断
+              U->>S: T4 attempt付きを確定
+              S->>DB: failed attemptとrequest失敗
+            else 1から3回目の失敗
+              U->>S: T2を確定
+              S->>DB: failed attempt
+            else 4回目の失敗
+              U->>S: T4 attempt付きを確定
+              S->>DB: failed attemptとrequest失敗
+            end
           end
         end
         U-->>H: resourceまたはgeneration_failed
@@ -93,7 +108,7 @@ sequenceDiagram
   end
 ```
 
-Handlerはpresentation adapter、UsecaseとDomain Ruleはapplication/domain、VersionSource・CandidateGeneration・GenerationStoreはoutbound port、PostgreSQL AdapterとCodex Adapterはinfrastructure adapterである。DB transactionと外部app-server interactionを同時に保持しない。各portが返す内部ID、HTML本文、外部詳細errorはHandlerより外へ渡さない。
+Handlerはpresentation adapter、UsecaseとDomain Ruleはapplication/domain、VersionSource・CandidateGeneration・GenerationStoreはoutbound port、PostgreSQL AdapterとCodex Adapterはinfrastructure adapterである。DB transactionと外部app-server interactionを同時に保持しない。shutdown先行の`shutdown_rejected`はrequest-only T4を一度だけ確定し、attempt・外部interaction・broker process/registry eventを記録しない。admit済みattemptのshutdown中断はattempt付きT4を一度だけ確定し、failed attemptだけを記録する。どちらもretryせず`422 generation_failed`を返す。各portが返す内部ID、HTML本文、外部詳細errorはHandlerより外へ渡さない。
 
 ## GET `/admin/generation-requests/{id}` のフローチャート
 
@@ -151,6 +166,54 @@ sequenceDiagram
 
 Handlerはpresentation adapter、Usecaseはapplication、GenerationStoreはoutbound port、PostgreSQL Adapterはinfrastructure adapterである。read-only queryはtransactionを開かず、候補HTMLや内部エラー詳細はHandlerより外へ渡さない。
 
+## GET `/admin/generation-availability`
+
+許可メールによる認可を通過した有効な管理sessionが、生成を開始する前に安全な可否だけを確認するread-only operationである。FEAT-001のread guardに従い、Origin/CSRFを要求せず、sessionのidle期限を延長しない。未認証・許可メール外はread guardで拒否しbrokerへ到達しない。管理者向けsubscription認証の詳細状態、試行ID、verification URL、device user code、credential、credential path、CLI/app-serverの出力、外部障害詳細は返さない。許可済み管理者向けの認証状態operationを代替せず、認証開始・取消・logout・再認証の入口も提供しない。
+
+Backendはbrokerへ専用のread-only availability queryだけを送る。brokerは既に保持する安全なready判定と自身のlifecycleを参照するだけで、CLI、app-server、Codex identity provider、generation attemptを起動・接続・検証しない。生成request、attempt、candidate、監査event、broker registry/process entryを作らず、DB transactionも書込みもしない。broker到達不能、broker状態不明、broker応答形式不正を含むbroker queryの失敗は、Backendが安全なJSON応答を構成できる限り200 `unavailable`として扱う。503の共通安全errorは、session store障害またはsession guard通過後にもBackend自身が安全なHTTP応答を構成できない場合だけに限る。
+
+```mermaid
+sequenceDiagram
+  participant UI as 管理UI
+  participant H as Handler
+  participant U as Availability Usecase
+  participant B as execution broker
+
+  UI->>H: GET generation-availability
+  H->>H: read guardを検査
+  alt sessionが無効または許可メール外
+    H-->>UI: 401（broker未到達）
+  else guard通過
+    H->>U: availability query
+    U->>B: read-only availability query
+    alt brokerが安全な値を返す
+      B-->>U: availableまたはunavailable
+    else broker到達不能、状態不明、応答不正
+      B-->>U: 安全な値なし
+    end
+    U-->>H: availableまたはunavailable
+    H-->>UI: 200
+  end
+```
+
+成功時は`200 OK`、`Cache-Control: no-store`と次だけを返す。
+
+```json
+{
+  "availability": "available"
+}
+```
+
+`availability`は`available`または`unavailable`だけである。`unavailable`は未認証・認証中・失効・broker再作成中に加え、broker到達不能、broker状態不明、broker応答形式不正などbroker queryから安全な値を得られない状態を一つの安全な結果へ畳み込む。reason、changed_at、attempt_id、retry_after、URL/code、credential関連値、内部errorを追加しない。これは生成実行の予約・保証ではないため、UIが`available`を受けてもPOST時には通常どおりadmissionとfail-closed判定を行う。
+
+| 結果 | HTTP | body | broker・永続化への影響 |
+| --- | --- | --- | --- |
+| 可否を安全に判定 | 200 | `availability`だけ | read-only queryだけ。生成request、attempt、外部interaction、DB監査を作らない。 |
+| 未認証 | 401 | FEAT-001共通安全error | brokerへ到達しない。 |
+| session store障害 | 503 | FEAT-001共通安全error | brokerへ到達しない。 |
+| broker到達不能、状態不明、応答形式不正 | 200 | `availability: "unavailable"`だけ | read-only queryだけ。生成request、attempt、外部interaction、DB監査を作らない。 |
+| Backendが安全な応答を構成不能 | 503 | 共通安全error | 外部interaction、生成request、attemptを作らない。 |
+
 ## Resource representation
 
 ```json
@@ -185,7 +248,7 @@ Handlerはpresentation adapter、Usecaseはapplication、GenerationStoreはoutbo
 }
 ```
 
-resource representationの全fieldは常に存在する。`topic`、`instructions`、`source_version_id`、`candidate`、`failure`は該当しない場合に`null`である。各attemptも`number`、`outcome`、`failure_code`、`failure_summary`を常に持ち、成功attemptのfailure fieldは`null`である。候補HTML、外部応答、未検証出力はこの表現に含めない。完了済みrequestのattempt数は1〜4、`running` requestは0〜3である。成功後のattemptは含めない。
+resource representationの全fieldは常に存在する。`topic`、`instructions`、`source_version_id`、`candidate`、`failure`は該当しない場合に`null`である。各attemptも`number`、`outcome`、`failure_code`、`failure_summary`を常に持ち、成功attemptのfailure fieldは`null`である。候補HTML、外部応答、未検証出力はこの表現に含めない。`attempts`の件数はrequestの状態によらず0〜4である。`shutdown_rejected`によるrequest-only T4は、brokerがadmission前に拒否して外部interactionを開始しないため、完了済みの`completed_failed` requestであっても`attempts`は空配列（0件）になる。0件以外では番号は1から連番であり、最大4件である。`running` requestは永続化失敗後の中断記録だけであり、0〜3件である。成功後のattemptは含めない。
 
 ## POST `/admin/generation-requests`
 
@@ -224,7 +287,7 @@ resource representationの全fieldは常に存在する。`topic`、`instruction
 
 ### Response
 
-形式合格時は`201 Created`とresource representationを返す。全試行失敗時は`422 Unprocessable Content`を返す。
+形式合格時は`201 Created`とresource representationを返す。4回の通常失敗、shutdown先行の`shutdown_rejected`、またはadmit済みattemptのshutdown中断はいずれも、retryなしで`422 Unprocessable Content`を返す。`shutdown_rejected`はrequest-only T4のため`attempts`が0件の完了済みresourceを返す。4回の通常失敗は4件、admit済みattemptのshutdown中断はその時点までのadmit済みattemptを返し、最後のfailed attemptを一件含む。
 
 ```json
 {
