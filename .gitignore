@@ -10,3 +10,9 @@ debug-storybook.log
 .env
 .certs/
 .topic2html-conformance.*
+
+# build artifacts
+/backend/codex-broker
+/backend/server
+/backend/migrate
+frontend/dist/
