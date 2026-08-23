@@ -5,7 +5,7 @@ import {
 	LogIn,
 	LogOut,
 } from "lucide-react";
-import { useCallback } from "react";
+import { type ReactNode, useCallback } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,27 @@ type AdminAuthViewProps = {
 	onRetryLogout(): void;
 	onLogout(): void;
 	onLoginStart(): void;
+	authenticatedContent?: ReactNode;
 };
+
+function AdminHome() {
+	return (
+		<div className="space-y-4">
+			<Alert variant="success">
+				<CircleCheck aria-hidden="true" />
+				<AlertTitle>認証済みです</AlertTitle>
+				<AlertDescription>
+					Codexを利用するには、subscription認証を完了してください。
+				</AlertDescription>
+			</Alert>
+			<Button asChild>
+				<a href="/admin/settings/codex-authentication">
+					Codex subscription認証へ
+				</a>
+			</Button>
+		</div>
+	);
+}
 
 export function AdminAuthView({
 	state,
@@ -34,6 +54,7 @@ export function AdminAuthView({
 	onRetryLogout,
 	onLogout,
 	onLoginStart,
+	authenticatedContent,
 }: AdminAuthViewProps) {
 	return (
 		<main className="mx-auto flex min-h-screen w-full max-w-2xl items-center p-4 sm:p-8">
@@ -89,13 +110,7 @@ export function AdminAuthView({
 					)}
 					{state.kind === "authenticated" && (
 						<div className="space-y-4">
-							<Alert variant="success">
-								<CircleCheck aria-hidden="true" />
-								<AlertTitle>認証済みです</AlertTitle>
-								<AlertDescription>
-									管理機能を利用できます。機能は順次追加されます。
-								</AlertDescription>
-							</Alert>
+							{authenticatedContent ?? <AdminHome />}
 							{state.logoutProblem === "forbidden" && (
 								<Alert variant="destructive">
 									<AlertCircle aria-hidden="true" />
@@ -163,7 +178,13 @@ export function AdminAuthView({
 	);
 }
 
-export function AdminAuthScreen() {
+export type AdminAuthScreenProps = {
+	authenticatedContent?: ReactNode;
+};
+
+export function AdminAuthScreen({
+	authenticatedContent,
+}: AdminAuthScreenProps = {}) {
 	const { bootstrap, logout, state } = useAdminAuth();
 	const loginStart = useCallback(() => {
 		const button = document.activeElement;
@@ -172,6 +193,7 @@ export function AdminAuthScreen() {
 
 	return (
 		<AdminAuthView
+			authenticatedContent={authenticatedContent}
 			onLoginStart={loginStart}
 			onLogout={() => void logout()}
 			onRetryBootstrap={() => void bootstrap()}

@@ -5,6 +5,7 @@ const useDevelopmentTLS = process.env.TOPIC2HTML_DEV_TLS === "1";
 const certificateDirectory = fileURLToPath(
 	new URL("../.certs/", import.meta.url),
 );
+const backendProxy = "http://127.0.0.1:8080";
 
 export default defineConfig({
 	resolve: {
@@ -23,8 +24,13 @@ export default defineConfig({
 				}
 			: undefined,
 		proxy: {
-			"/admin/auth": "http://127.0.0.1:8080",
-			"/auth": "http://127.0.0.1:8080",
+			"^/admin/auth/google/start(?:\\?.*)?$": backendProxy,
+			"^/admin/auth/session(?:\\?.*)?$": backendProxy,
+			"^/admin/auth/logout(?:\\?.*)?$": backendProxy,
+			"^/admin/codex-authentication(?:/device-authentications(?:/[^/?]+)?)?(?:\\?.*)?$":
+				backendProxy,
+			"^/admin/generation-requests(?:\\?.*)?$": backendProxy,
+			"^/auth/google/callback(?:\\?.*)?$": backendProxy,
 		},
 	},
 });

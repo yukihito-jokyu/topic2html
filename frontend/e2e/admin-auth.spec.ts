@@ -33,6 +33,9 @@ test("許可された利用者は実アプリケーションでログイン・lo
 	await page.getByRole("button", { name: "承認" }).click();
 	await expect(page).toHaveURL("https://localhost:5173/admin");
 	await expect(page.getByText("認証済みです")).toBeVisible();
+	await expect(
+		page.getByRole("link", { name: "Codex subscription認証へ" }),
+	).toBeVisible();
 	await expect(page.locator("body")).not.toContainText("admin@example.test");
 	await expectHostCookie(page, "__Host-topic2html_admin_session");
 

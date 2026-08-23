@@ -111,7 +111,8 @@ export class AdminAuthController {
 			headers.set("X-CSRF-Token", this.#csrfToken);
 		}
 
-		const response = await this.fetcher(path, {
+		const fetcher = this.fetcher;
+		const response = await fetcher(path, {
 			...init,
 			credentials: "same-origin",
 			headers,

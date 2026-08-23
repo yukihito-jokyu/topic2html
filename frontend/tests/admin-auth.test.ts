@@ -83,6 +83,29 @@ test("保護操作の403はbootstrapでtokenを再取得し、503は障害状態
 	expect(controller.state).toEqual({ kind: "unavailable", retry: "bootstrap" });
 });
 
+test("保護操作はfetchをWindow以外のreceiverで呼び出さない", async () => {
+	const fetcher = async function (this: unknown) {
+		expect(this).toBeUndefined();
+		return new Response(null, { status: 200 });
+	};
+	const controller = new AdminAuthController(
+		{
+			bootstrap: async () => ({
+				authenticated: true,
+				csrfToken: crypto.randomUUID(),
+			}),
+			logout: async () => new Response(null, { status: 200 }),
+		},
+		() => {},
+		() => {},
+		{ kind: "loading" },
+		fetcher,
+	);
+
+	await controller.bootstrap();
+	await controller.fetchProtected("/admin/example", { method: "POST" });
+});
+
 test("保護操作は外部originの入力を通信前に拒否する", async () => {
 	let networkCalls = 0;
 	const controller = new AdminAuthController(
