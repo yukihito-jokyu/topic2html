@@ -1,3 +1,3 @@
 # データ所有権
 
-本人確認境界は許可メール設定、生成境界は試行結果、コンテンツ境界は版と公開状態、整理境界はタグと掲載場所を所有する。生成HTML実行境界は資格情報・セッション・秘密値を所有しない。永続化方式と詳細スキーマはDEC-ARCH-001およびFeature Designで決める。
+本人確認・認可境界は、許可メール設定と検証済みメールに基づく管理者認可、および短期の管理sessionを所有する。生成境界は試行結果、コンテンツ境界は版と公開状態、整理境界はタグと掲載場所を所有する。execution broker境界は、broker専用永続volumeのCodex home、開始管理者本人が利用するChatGPT/Codex accountのsubscription credential、app-server認証状態、子process、認証試行の短命なURL/device user codeを所有する。brokerは管理者session、Google OAuth、DB credential、CSRF秘密を所有しない。信頼済みアプリはbroker credentialを所有も読取りもしない。認証操作の監査記録は信頼済みアプリがcredential・URL・device user code・外部account識別子を含めずに所有する。外部accountの本人識別子と同一人物性の検証結果は保存しない。生成HTML実行境界は資格情報・セッション・秘密値を所有しない。永続化方式と詳細スキーマはDEC-ARCH-001およびFeature Designで決める。
