@@ -5,19 +5,24 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 container="topic2html-pg-e2e-$$"
 database_port=""
 google_endpoint_file="$(mktemp)"
+broker_endpoint_file="$(mktemp)"
+broker_tls_dir="$(mktemp -d)"
 backend_binary="$(mktemp)"
 google_pid=""
+broker_pid=""
 backend_pid=""
 frontend_pid=""
 
 cleanup() {
-	for pid in "$frontend_pid" "$backend_pid" "$google_pid"; do
+	for pid in "$frontend_pid" "$backend_pid" "$broker_pid" "$google_pid"; do
 		if [[ -n "$pid" ]] && kill -0 "$pid" >/dev/null 2>&1; then
 			kill "$pid" >/dev/null 2>&1 || true
 		fi
 	done
-	wait "$frontend_pid" "$backend_pid" "$google_pid" 2>/dev/null || true
+	wait "$frontend_pid" "$backend_pid" "$broker_pid" "$google_pid" 2>/dev/null || true
 	rm -f "$google_endpoint_file"
+	rm -f "$broker_endpoint_file"
+	rm -rf "$broker_tls_dir"
 	rm -f "$backend_binary"
 	docker rm --force "$container" >/dev/null 2>&1 || true
 }
@@ -79,7 +84,38 @@ export TOPIC2HTML_GOOGLE_CLIENT_SECRET="e2e-client-secret"
 export TOPIC2HTML_ALLOWED_EMAIL="admin@example.test"
 export TOPIC2HTML_DATABASE_URL="postgres://topic2html:topic2html@127.0.0.1:${database_port}/topic2html?sslmode=disable"
 export TOPIC2HTML_PROTECTION_KEY="e2e-only-protection-key"
-export TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT="unix:///tmp/topic2html-e2e-broker-$$.sock"
+export BROKER_SERVER_IDENTITY="topic2html-broker"
+export BACKEND_CLIENT_CERTIFICATE_REF="$broker_tls_dir/backend-client-cert.pem"
+export BACKEND_CLIENT_PRIVATE_KEY_REF="$broker_tls_dir/backend-client-key.pem"
+export BROKER_SERVER_TRUST_CA_REF="$broker_tls_dir/e2e-ca-cert.pem"
+
+# E2E専用の短命なmTLS素材を毎回生成する。実運用のcredentialは参照しない。
+openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+	-subj "/CN=topic2html-e2e-ca" \
+	-keyout "$broker_tls_dir/e2e-ca-key.pem" \
+	-out "$broker_tls_dir/e2e-ca-cert.pem" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -sha256 -nodes \
+	-subj "/CN=topic2html-broker" \
+	-addext "subjectAltName=DNS:topic2html-broker" \
+	-keyout "$broker_tls_dir/broker-server-key.pem" \
+	-out "$broker_tls_dir/broker-server.csr" >/dev/null 2>&1
+openssl x509 -req -sha256 -days 1 \
+	-in "$broker_tls_dir/broker-server.csr" \
+	-CA "$broker_tls_dir/e2e-ca-cert.pem" \
+	-CAkey "$broker_tls_dir/e2e-ca-key.pem" \
+	-CAcreateserial -copy_extensions copy \
+	-out "$broker_tls_dir/broker-server-cert.pem" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -sha256 -nodes \
+	-subj "/CN=topic2html-backend" \
+	-addext "subjectAltName=DNS:topic2html-backend" \
+	-keyout "$broker_tls_dir/backend-client-key.pem" \
+	-out "$broker_tls_dir/backend-client.csr" >/dev/null 2>&1
+openssl x509 -req -sha256 -days 1 \
+	-in "$broker_tls_dir/backend-client.csr" \
+	-CA "$broker_tls_dir/e2e-ca-cert.pem" \
+	-CAkey "$broker_tls_dir/e2e-ca-key.pem" \
+	-CAcreateserial -copy_extensions copy \
+	-out "$broker_tls_dir/backend-client-cert.pem" >/dev/null 2>&1
 
 export TOPIC2HTML_E2E_GOOGLE_ENDPOINT_FILE="$google_endpoint_file"
 node "$root_dir/frontend/scripts/e2e-google-double.mjs" &
@@ -96,6 +132,24 @@ if [[ ! -s "$google_endpoint_file" ]]; then
 fi
 export TOPIC2HTML_GOOGLE_DISCOVERY_ENDPOINT="$(<"$google_endpoint_file")"
 wait_for "$TOPIC2HTML_GOOGLE_DISCOVERY_ENDPOINT"
+
+export TOPIC2HTML_E2E_BROKER_ENDPOINT_FILE="$broker_endpoint_file"
+export TOPIC2HTML_E2E_BROKER_SERVER_CERTIFICATE_REF="$broker_tls_dir/broker-server-cert.pem"
+export TOPIC2HTML_E2E_BROKER_SERVER_PRIVATE_KEY_REF="$broker_tls_dir/broker-server-key.pem"
+export TOPIC2HTML_E2E_BROKER_CLIENT_TRUST_CA_REF="$broker_tls_dir/e2e-ca-cert.pem"
+node "$root_dir/frontend/scripts/e2e-codex-broker-double.mjs" &
+broker_pid=$!
+for _ in {1..30}; do
+	if [[ -s "$broker_endpoint_file" ]]; then
+		break
+	fi
+	sleep 1
+done
+if [[ ! -s "$broker_endpoint_file" ]]; then
+	echo "Codex broker E2E test double did not start" >&2
+	exit 1
+fi
+export TOPIC2HTML_CODEX_EXECUTION_BROKER_ENDPOINT="$(<"$broker_endpoint_file")"
 
 (
 	cd "$root_dir/backend"
