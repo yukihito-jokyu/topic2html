@@ -5,6 +5,19 @@ description: <Front-load exactly what implementation work this skill owns, when 
 
 # <Implementation Skill Name>
 
+## Directory Layout
+
+```text
+impl-<scope>/
+├── SKILL.md
+├── capability.json   # registry生成のcanonical metadata
+├── references/       # 必要な技術・配置・判定表だけ
+├── scripts/          # このSkill固有の決定論処理だけ
+└── tests/            # Skill-local scriptのunit/fixture test
+```
+
+不要なdirectoryは作らない。共通invariantはroot`scripts/`、Taskfile、CIへ置く。positive/negative/edge evalはproject共通の`documents/.ai/skill-tests/impl-<scope>/`に一だけ置く。
+
 ## Goal
 
 <What repeatable implementation capability this skill provides.>
@@ -20,7 +33,7 @@ description: <Front-load exactly what implementation work this skill owns, when 
 
 ## Required Inputs
 
-- `features/{feature_id}/implementation-handoff.yaml`
+- `features/{feature_id}/implementation-handoff.json`（生成manifest。移行期間はYAML互換viewも参照可）
 - <relevant approved design>
 - `AGENTS.md`
 - <relevant existing code/conventions>
@@ -34,6 +47,8 @@ Rules in this skill are grounded in:
 3. <dominant repository pattern>
 
 Do not turn a single incidental example into a repository-wide rule.
+
+`capability.json`にSkill名、capability、evidence path、statusを記録する。evidence pathの消失、capability重複、registry差分はpromotionを失敗させる。
 
 ## Owned Implementation Scope
 
@@ -68,6 +83,8 @@ Do not turn a single incidental example into a repository-wide rule.
 - `<build command>`
 - `<test command>`
 - `<lint command>`
+- `<Skill-local script tests when scripts/ exists>`
+- `<positive / negative / edge eval>`
 
 ## Completion Criteria
 
