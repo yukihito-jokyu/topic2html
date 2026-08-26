@@ -1,24 +1,49 @@
-version: 1
+# MIGRATION CONFIGURATION. USERS DO NOT EDIT.
+version: 2
 artifacts:
-  requirements/**:
+  requirements/*.md:
     owner: requirements-structuring
-  planning/**:
+  planning/*.md:
     owner: feature-planning
-  design/**:
+  design/*.md:
     owner: initial-design
+  design/decisions/**:
+    owner: initial-design
+  features/*/requirements.md:
+    owner: feature-design
+  features/*/design.md:
+    owner: feature-design
   features/*/design/**:
     owner: feature-design
+  features/*/design-review.md:
+    owner: feature-assurance-review
+    classification: legacy_snapshot
+  features/*/implementation-readiness-review.md:
+    owner: feature-assurance-review
+    classification: legacy_snapshot
   features/*/decisions/**:
     owner: feature-design
-  features/*/design-review.md:
-    owner: design-review
-  features/*/implementation-readiness-review.md:
-    owner: implementation-readiness-review
+  features/*/assurance/**:
+    owner: feature-assurance-review
+  features/*/implementation-assurance/**:
+    owner: implementation-assurance-review
   features/*/tasks.md:
+    owner: task-breakdown
+  features/*/tasks.manifest.json:
     owner: task-breakdown
   features/*/implementation-handoff.yaml:
     owner: task-breakdown
+    classification: legacy_snapshot
+  features/*/implementation-handoff.json:
+    owner: task-breakdown
+    generated_by: tools/workflowctl/project_adapter.py
+    derived_from: features/*/tasks.manifest.json
+    classification: derived_manifest
   .ai/workflow/state.yaml:
     owner: planning-orchestrator
+    classification: legacy_snapshot
   .ai/workflow/implementation-skills.yaml:
     owner: implementation-skill-builder
+    generated_by: tools/generate_implementation_registry.py
+    derived_from: ../.agents/skills/impl-*/capability.json
+    classification: derived_view
