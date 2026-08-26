@@ -1,0 +1,956 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+class PrototypeError(Exception):
+    pass
+
+
+VALID_OUTCOMES = {
+    "technical-discovery": {"pass", "failed", "decision_required", "not_required", "superseded"},
+    "feature-assurance-provenance": {"pass", "changes_requested", "decision_required", "superseded"},
+    "feature-assurance-implementability": {"pass", "changes_requested", "decision_required", "superseded"},
+    "human-approval": {"approved", "rejected", "decision_required", "superseded"},
+    "preflight": {"pass", "failed", "decision_required", "superseded"},
+    "verification": {"pass", "failed", "superseded"},
+    "conformance": {"pass", "failed", "changes_requested", "decision_required", "superseded"},
+}
+EVENT_OUTCOMES = {
+    **VALID_OUTCOMES,
+    "feature-design": {"completed", "failed", "decision_required", "superseded"},
+    "implementation": {"completed", "observed", "failed", "rolled_back", "superseded"},
+}
+EVENT_TYPES = {kind: kind for kind in VALID_OUTCOMES}
+TRUSTED_EVENT_SOURCE = {
+    "human-approval": "platform-human-event",
+    **{kind: "orchestrator-run-event" for kind in VALID_OUTCOMES if kind != "human-approval"},
+}
+TRUSTED_SOURCE_BY_EVENT = {
+    **TRUSTED_EVENT_SOURCE,
+    "feature-design": "orchestrator-run-event",
+    "implementation": "orchestrator-run-event",
+}
+EVENT_REFERENCES = {
+    "feature-design": [("discovery_event_id", "technical-discovery", "feature")],
+    "feature-assurance-provenance": [("design_event_id", "feature-design", "feature")],
+    "feature-assurance-implementability": [("design_event_id", "feature-design", "feature"), ("provenance_event_id", "feature-assurance-provenance", "feature")],
+    "human-approval": [("provenance_event_id", "feature-assurance-provenance", "feature"), ("implementability_event_id", "feature-assurance-implementability", "feature")],
+    "preflight": [("approval_event_id", "human-approval", "feature")],
+    "implementation": [("preflight_event_id", "preflight", "subject")],
+    "verification": [("implementation_event_id", "implementation", "subject")],
+    "conformance": [("implementation_event_id", "implementation", "subject"), ("verification_event_id", "verification", "subject")],
+}
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise PrototypeError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_keys)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise PrototypeError(f"cannot read {path.name}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise PrototypeError(f"top level must be an object: {path.name}")
+    return value
+
+
+def _stable_bytes(value: Any) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+
+
+def event_digest(event: dict[str, str]) -> str:
+    return "sha256:" + hashlib.sha256(_stable_bytes(event)).hexdigest()
+
+
+def atomic_write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    # The lock inode is deliberately permanent. Deleting it creates a split-lock race.
+    with lock_path.open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as temporary:
+                temporary.write(_stable_bytes(value))
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.replace(temporary_name, path)
+            directory_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            if os.path.exists(temporary_name):
+                os.unlink(temporary_name)
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def exclusive_atomic_write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    with lock_path.open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if path.exists():
+            raise PrototypeError(f"immutable artifact already exists: {path}")
+        fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as temporary:
+                temporary.write(_stable_bytes(value))
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            try:
+                os.link(temporary_name, path)
+            except FileExistsError as exc:
+                raise PrototypeError(f"immutable artifact already exists: {path}") from exc
+            directory_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            if os.path.exists(temporary_name):
+                os.unlink(temporary_name)
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def safe_path(root: Path, relative: str) -> Path:
+    if not relative or Path(relative).is_absolute():
+        raise PrototypeError(f"invalid relative path: {relative!r}")
+    resolved_root = root.resolve()
+    resolved = (root / relative).resolve()
+    if resolved != resolved_root and resolved_root not in resolved.parents:
+        raise PrototypeError(f"path escapes fixture root: {relative}")
+    return resolved
+
+
+def subject_digest(root: Path, paths: list[str]) -> str:
+    if not paths or len(paths) != len(set(paths)):
+        raise PrototypeError("receipt subject paths must be non-empty and unique")
+    digest = hashlib.sha256()
+    for relative in sorted(paths):
+        target = safe_path(root, relative)
+        if not target.is_file():
+            raise PrototypeError(f"receipt subject is not a file: {relative}")
+        digest.update(relative.encode())
+        digest.update(b"\0")
+        digest.update(target.read_bytes())
+        digest.update(b"\0")
+    return "sha256:" + digest.hexdigest()
+
+
+def _finding(code: str, message: str, area: str, severity: str = "blocking") -> dict[str, str]:
+    return {"area": area, "code": code, "message": message, "severity": severity}
+
+
+def _read_json_isolated(path: Path, findings: list[dict[str, str]], area: str) -> dict[str, Any] | None:
+    if not path.is_file():
+        findings.append(_finding("WF-ARTIFACT-MISSING", path.as_posix(), area))
+        return None
+    try:
+        return load_json(path)
+    except PrototypeError as exc:
+        findings.append(_finding("WF-ARTIFACT-MALFORMED", str(exc), area))
+        return None
+
+
+def load_event_ledger(ledger_path: Path, findings: list[dict[str, str]] | None = None) -> dict[str, dict[str, Any]]:
+    try:
+        ledger = load_json(ledger_path)
+        if ledger.get("schema_version") != 2:
+            raise PrototypeError("event ledger schema_version must be 2")
+        events = ledger.get("events")
+        if not isinstance(events, list):
+            raise PrototypeError("event ledger requires events")
+        result: dict[str, dict[str, Any]] = {}
+        workflow_sequences: set[int] = set()
+        for event in events:
+            string_fields = ("id", "type", "identity", "source", "outcome", "assertion", "assertion_digest", "subject_id")
+            if not isinstance(event, dict) or not all(isinstance(event.get(key), str) and event[key].strip() for key in string_fields):
+                raise PrototypeError("event entry malformed")
+            workflow_sequence = event["workflow_sequence"]
+            if not isinstance(workflow_sequence, int) or workflow_sequence <= 0 or workflow_sequence in workflow_sequences:
+                raise PrototypeError("workflow_sequence must be a unique positive integer")
+            workflow_sequences.add(workflow_sequence)
+            if event["id"] in result:
+                raise PrototypeError(f"duplicate event id: {event['id']}")
+            event_type = event["type"]
+            if event_type not in EVENT_OUTCOMES:
+                raise PrototypeError(f"unsupported event type: {event_type!r}")
+            if event["source"] != TRUSTED_SOURCE_BY_EVENT[event_type]:
+                raise PrototypeError(f"untrusted source for {event_type}")
+            if event["outcome"] not in EVENT_OUTCOMES[event_type]:
+                raise PrototypeError(f"invalid outcome for {event_type}: {event['outcome']!r}")
+            if not isinstance(event["assertion"], str) or not event["assertion"].strip():
+                raise PrototypeError("event assertion must be a non-empty string")
+            assertion_digest = "sha256:" + hashlib.sha256(event["assertion"].encode()).hexdigest()
+            if event["assertion_digest"] != assertion_digest:
+                raise PrototypeError(f"event assertion digest mismatch: {event['id']}")
+            if not isinstance(event["sequence"], int) or event["sequence"] <= 0:
+                raise PrototypeError("event sequence must be a positive integer")
+            if event.get("supersedes") is not None and not isinstance(event["supersedes"], str):
+                raise PrototypeError("event supersedes must be a string")
+            if re.fullmatch(r"(?:FEAT-\d{3}|TASK-\d{3}-\d{2})", event["subject_id"]) is None:
+                raise PrototypeError(f"invalid event subject: {event['subject_id']}")
+            if event_type == "implementation":
+                revisions = (event.get("base_revision"), event.get("head_revision"), event.get("current_revision"))
+                changed_paths = event.get("changed_paths")
+                if event["outcome"] not in {"rolled_back", "superseded"} and (not all(isinstance(item, str) and item for item in revisions) or not isinstance(changed_paths, list) or not changed_paths or not all(isinstance(item, str) and item for item in changed_paths)):
+                    raise PrototypeError("implementation event evidence is malformed")
+            if event_type == "verification" and not isinstance(event.get("evidence"), list):
+                raise PrototypeError("verification event evidence must be a list")
+            if event_type == "human-approval" and (not isinstance(event.get("conversation_message_id"), str) or not event["conversation_message_id"].strip()):
+                raise PrototypeError("human approval requires conversation_message_id")
+            result[event["id"]] = event
+        _validate_temporal_order(result)
+        return result
+    except (PrototypeError, KeyError, TypeError, AttributeError) as exc:
+        if findings is None:
+            if isinstance(exc, PrototypeError):
+                raise
+            raise PrototypeError(f"event ledger validation failed: {exc}") from exc
+        findings.append(_finding("WF-EVENT-LEDGER-MALFORMED", str(exc), "event"))
+        return {}
+
+
+def _feature_for_subject(subject_id: str) -> str:
+    if subject_id.startswith("FEAT-"):
+        return subject_id
+    match = re.fullmatch(r"TASK-(\d{3})-\d{2}", subject_id)
+    if not match:
+        raise PrototypeError(f"cannot derive feature from subject: {subject_id}")
+    return f"FEAT-{match.group(1)}"
+
+
+def _validate_temporal_order(ledger: dict[str, dict[str, Any]]) -> None:
+    for event in ledger.values():
+        for field, expected_type, relation in EVENT_REFERENCES.get(event["type"], []):
+            upstream = ledger.get(event.get(field))
+            if upstream is None or upstream.get("type") != expected_type:
+                raise PrototypeError(f"{event['id']} requires {field} referencing {expected_type}")
+            if upstream["workflow_sequence"] >= event["workflow_sequence"]:
+                raise PrototypeError(f"workflow temporal order is invalid: {upstream['id']} before {event['id']}")
+            if relation == "subject" and upstream["subject_id"] != event["subject_id"]:
+                raise PrototypeError(f"workflow subject mismatch: {upstream['id']} -> {event['id']}")
+            if relation == "feature" and _feature_for_subject(upstream["subject_id"]) != _feature_for_subject(event["subject_id"]):
+                raise PrototypeError(f"workflow feature mismatch: {upstream['id']} -> {event['id']}")
+        if event["type"] == "implementation" and event["sequence"] > 1:
+            previous = ledger.get(event.get("supersedes"))
+            preflight = ledger.get(event.get("preflight_event_id"))
+            if previous is None or previous.get("type") != "implementation" or previous.get("subject_id") != event["subject_id"] or previous.get("sequence") != event["sequence"] - 1:
+                raise PrototypeError(f"retry implementation requires the previous implementation event: {event['id']}")
+            if preflight is None or preflight.get("sequence") != event["sequence"] or preflight["workflow_sequence"] <= previous["workflow_sequence"]:
+                raise PrototypeError(f"retry implementation requires a fresh preflight after {previous['id']}")
+
+
+def upstream_event_digests(event: dict[str, Any], ledger: dict[str, dict[str, Any]]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for field, _, _ in EVENT_REFERENCES.get(event["type"], []):
+        upstream = ledger.get(event.get(field))
+        if upstream is None:
+            raise PrototypeError(f"missing upstream event for {field}")
+        result[str(upstream["id"])] = event_digest(upstream)
+    return dict(sorted(result.items()))
+
+
+def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[str, dict[str, Any]], expected_kind: str | None = None) -> tuple[str, str]:
+    if receipt.get("schema_version") != 3:
+        raise PrototypeError("receipt schema_version must be 3")
+    kind = receipt.get("kind")
+    if kind not in VALID_OUTCOMES:
+        raise PrototypeError(f"unsupported receipt kind: {kind!r}")
+    if expected_kind is not None and kind != expected_kind:
+        raise PrototypeError(f"expected receipt kind {expected_kind}, got {kind}")
+    if receipt.get("result") not in VALID_OUTCOMES[kind]:
+        raise PrototypeError(f"invalid result for {kind}: {receipt.get('result')!r}")
+    if not isinstance(receipt.get("assertion"), str) or not receipt["assertion"].strip():
+        raise PrototypeError("receipt requires a non-empty assertion")
+    event_id = receipt.get("event_id")
+    event = ledger.get(event_id)
+    if event is None:
+        raise PrototypeError(f"receipt event is not in trusted ledger: {event_id!r}")
+    if event["type"] != EVENT_TYPES[kind] or event["source"] != TRUSTED_EVENT_SOURCE[kind]:
+        raise PrototypeError(f"event provenance does not authorize {kind}")
+    assertion_digest = "sha256:" + hashlib.sha256(receipt["assertion"].encode()).hexdigest()
+    if receipt["result"] != event["outcome"] or assertion_digest != event["assertion_digest"]:
+        raise PrototypeError("receipt result/assertion does not match trusted event outcome")
+    if receipt.get("event_digest") != event_digest(event):
+        raise PrototypeError("trusted event changed or is not bound to receipt")
+    if receipt.get("upstream_events") != upstream_event_digests(event, ledger):
+        raise PrototypeError("upstream event changed or is not bound to receipt")
+    subject = receipt.get("subject")
+    if not isinstance(subject, dict) or not isinstance(subject.get("paths"), list):
+        raise PrototypeError("receipt requires subject.paths")
+    paths = subject["paths"]
+    if not paths or not all(isinstance(item, str) and item for item in paths):
+        raise PrototypeError("receipt subject.paths must be non-empty strings")
+    if kind == "verification":
+        evidence_entries = receipt.get("evidence")
+        if not isinstance(evidence_entries, list) or not evidence_entries or evidence_entries != event.get("evidence"):
+            raise PrototypeError("verification receipt requires event-bound raw evidence")
+        exits: list[int] = []
+        implementation = ledger.get(event.get("implementation_event_id"))
+        if implementation is None or implementation.get("type") != "implementation":
+            raise PrototypeError("verification evidence has no implementation event")
+        for entry in evidence_entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("digest"), str):
+                raise PrototypeError("verification evidence reference is malformed")
+            path = safe_path(root, entry["path"])
+            if not path.is_file() or "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() != entry["digest"]:
+                raise PrototypeError("verification raw evidence digest mismatch")
+            raw = load_json(path)
+            environment = raw.get("environment")
+            if raw.get("schema_version") != 1 or not isinstance(raw.get("argv"), list) or not raw["argv"] or not isinstance(raw.get("exit_code"), int) or not isinstance(environment, dict):
+                raise PrototypeError("verification raw evidence schema is malformed")
+            if environment.get("git_revision") != implementation.get("head_revision"):
+                raise PrototypeError("verification evidence revision does not match implementation head")
+            relative_cwd = environment.get("root_relative_cwd")
+            if not isinstance(relative_cwd, str):
+                raise PrototypeError("verification evidence cwd is missing")
+            safe_path(root, relative_cwd)
+            exits.append(raw["exit_code"])
+        if event["outcome"] == "pass" and any(exits):
+            raise PrototypeError("passing verification requires all exit codes 0")
+        if event["outcome"] == "failed" and not any(exits):
+            raise PrototypeError("failed verification requires a nonzero exit code")
+    return event["identity"], event["outcome"]
+
+
+def _finalize_receipt(root: Path, staging_path: Path, final_path: Path, ledger_path: Path) -> None:
+    if final_path.exists():
+        raise PrototypeError(f"final receipt is immutable: {final_path}")
+    receipt = load_json(staging_path)
+    ledger = load_event_ledger(ledger_path)
+    event = ledger.get(receipt.get("event_id"))
+    if event is None:
+        raise PrototypeError("cannot seal receipt without trusted event")
+    receipt["event_digest"] = event_digest(event)
+    _validate_receipt_shape(root, receipt, ledger)
+    receipt["subject"]["digest"] = subject_digest(root, receipt["subject"]["paths"])
+    exclusive_atomic_write_json(final_path, receipt)
+    staging_path.unlink()
+
+
+def seal_event_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
+    ledger = load_event_ledger(ledger_path)
+    event = ledger.get(event_id)
+    if event is None:
+        raise PrototypeError(f"unknown event: {event_id}")
+    final_path = root / receipt_relative(event)
+    staging_path = root / staging_relative(event)
+    _finalize_receipt(root, staging_path, final_path, ledger_path)
+    return final_path
+
+
+RECEIPT_TYPES = set(VALID_OUTCOMES)
+
+
+def current_event(ledger: dict[str, dict[str, Any]], event_type: str, subject_id: str) -> dict[str, Any] | None:
+    events = sorted(
+        (event for event in ledger.values() if event.get("type") == event_type and event.get("subject_id") == subject_id),
+        key=lambda event: event.get("sequence", 0),
+    )
+    if not events:
+        return None
+    for index, event in enumerate(events):
+        if event.get("sequence") != index + 1:
+            raise PrototypeError(f"non-monotonic {event_type} event sequence")
+        if index and event.get("supersedes") != events[index - 1]["id"]:
+            raise PrototypeError(f"broken {event_type} supersedes chain")
+    return events[-1]
+
+
+def receipt_relative(event: dict[str, Any]) -> str:
+    return f"receipts/{event['type']}/{event['id']}.json"
+
+
+def staging_relative(event: dict[str, Any]) -> str:
+    return f"receipts/.staging/{event['id']}.json"
+
+
+def _current_receipt(ledger: dict[str, dict[str, Any]], event_type: str, subject_id: str) -> tuple[dict[str, Any], str]:
+    event = current_event(ledger, event_type, subject_id)
+    if event is None:
+        raise PrototypeError(f"current {event_type} event is missing")
+    return event, receipt_relative(event)
+
+
+def scope_for_event(root: Path, ledger: dict[str, dict[str, Any]], event: dict[str, Any]) -> set[str]:
+    event_type, subject_id = event["type"], event["subject_id"]
+    feature_id = _feature_for_subject(subject_id)
+    discovery_scope = _files(root, ["technical-discovery"])
+    if event_type == "technical-discovery":
+        return discovery_scope
+    _, discovery_receipt = _current_receipt(ledger, "technical-discovery", feature_id)
+    upstream = _files(root, ["requirements", "planning", "design", "technical-discovery"], {"index.md"}) | {discovery_receipt}
+    if event_type in {"feature-assurance-provenance", "feature-assurance-implementability"}:
+        return upstream
+    _, provenance = _current_receipt(ledger, "feature-assurance-provenance", feature_id)
+    _, implementability = _current_receipt(ledger, "feature-assurance-implementability", feature_id)
+    approval = upstream | {provenance, implementability}
+    if event_type == "human-approval":
+        return approval
+    _, approval_receipt = _current_receipt(ledger, "human-approval", feature_id)
+    base = approval | {approval_receipt} | _files(root, ["tasks"])
+    if event_type == "preflight":
+        return base
+    implementation = current_event(ledger, "implementation", subject_id)
+    if implementation is None:
+        raise PrototypeError("implementation event is required after preflight")
+    implementation_paths = set(implementation.get("changed_paths", []))
+    _, preflight = _current_receipt(ledger, "preflight", subject_id)
+    execution = base | {preflight} | implementation_paths
+    if event_type == "verification":
+        return execution
+    if event_type == "conformance":
+        _, verification = _current_receipt(ledger, "verification", subject_id)
+        return execution | {verification}
+    raise PrototypeError(f"event type has no receipt scope: {event_type}")
+
+
+def prepare_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
+    ledger = load_event_ledger(ledger_path)
+    event = ledger.get(event_id)
+    if event is None or event.get("type") not in RECEIPT_TYPES:
+        raise PrototypeError(f"event cannot produce receipt: {event_id}")
+    assertion = event.get("assertion")
+    if not assertion or "sha256:" + hashlib.sha256(assertion.encode()).hexdigest() != event["assertion_digest"]:
+        raise PrototypeError("event assertion does not match its digest")
+    final_path = root / receipt_relative(event)
+    path = root / staging_relative(event)
+    if final_path.exists() or path.exists():
+        raise PrototypeError(f"append-only receipt already exists for event: {event_id}")
+    receipt = {
+        "assertion": assertion,
+        "event_digest": event_digest(event),
+        "event_id": event_id,
+        "kind": event["type"],
+        "result": event["outcome"],
+        "schema_version": 3,
+        "subject": {"digest": "", "paths": sorted(scope_for_event(root, ledger, event))},
+        "upstream_events": upstream_event_digests(event, ledger),
+    }
+    if event["type"] == "verification":
+        receipt["evidence"] = event.get("evidence", [])
+    exclusive_atomic_write_json(path, receipt)
+    return path
+
+
+def bind_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
+    ledger = load_event_ledger(ledger_path)
+    event = ledger.get(event_id)
+    if event is None:
+        raise PrototypeError(f"unknown event: {event_id}")
+    final_path = root / receipt_relative(event)
+    if final_path.exists():
+        raise PrototypeError(f"final receipt is immutable: {final_path}")
+    path = root / staging_relative(event)
+    receipt = load_json(path)
+    receipt["subject"]["paths"] = sorted(scope_for_event(root, ledger, event))
+    receipt["event_digest"] = event_digest(event)
+    receipt["upstream_events"] = upstream_event_digests(event, ledger)
+    _validate_receipt_shape(root, receipt, ledger)
+    atomic_write_json(path, receipt)
+    return path
+
+
+ATTR_RE = re.compile(r"([a-z_]+)=([^\s\]]+)")
+CONTRACT_RE = re.compile(r"\[contract:(?P<id>[A-Z0-9-]+)(?P<attrs>[^\]]*)\]")
+OPERATION_RE = re.compile(r"\[operation:(?P<id>[A-Z0-9-]+)\]")
+ENTITY_RE = re.compile(r"\[entity:(?P<id>[a-z0-9_-]+)\]")
+TASK_RE = re.compile(r"\[task:(?P<id>[A-Z0-9-]+)(?P<attrs>[^\]]*)\]")
+
+
+def _attrs(raw: str) -> dict[str, str]:
+    return {key: value for key, value in ATTR_RE.findall(raw)}
+
+
+def build_contract_index(root: Path) -> dict[str, Any]:
+    source_path = root / "design" / "transactions.md"
+    try:
+        source = source_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise PrototypeError(f"cannot read transaction contracts: {exc}") from exc
+    contracts = []
+    for match in CONTRACT_RE.finditer(source):
+        attrs = _attrs(match.group("attrs"))
+        operations = sorted(filter(None, attrs.get("operations", "").split(",")))
+        entities = sorted(filter(None, attrs.get("entities", "").split(",")))
+        if not operations and not entities:
+            raise PrototypeError(f"contract {match.group('id')} has no structural consumer IDs")
+        contracts.append({
+            "entity_ids": entities,
+            "id": match.group("id"),
+            "operation_ids": operations,
+            "source": "design/transactions.md",
+        })
+    if not contracts:
+        raise PrototypeError("no contract declarations found")
+    ids = [item["id"] for item in contracts]
+    if len(ids) != len(set(ids)):
+        raise PrototypeError("duplicate contract ID")
+    return {"contracts": sorted(contracts, key=lambda item: item["id"]), "schema_version": 2}
+
+
+def build_task_index(root: Path) -> dict[str, Any]:
+    path = root / "tasks" / "tasks.md"
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise PrototypeError(f"cannot read tasks: {exc}") from exc
+    tasks = []
+    for match in TASK_RE.finditer(source):
+        attrs = _attrs(match.group("attrs"))
+        tasks.append({
+            "dependencies": sorted(filter(None, attrs.get("dependencies", "").split(","))),
+            "id": match.group("id"),
+        })
+    if not tasks:
+        raise PrototypeError("no task declarations found")
+    ids = [item["id"] for item in tasks]
+    if len(ids) != len(set(ids)):
+        raise PrototypeError("duplicate task ID")
+    known = set(ids)
+    if any(dependency not in known for task in tasks for dependency in task["dependencies"]):
+        raise PrototypeError("task dependency is missing")
+    graph = {task["id"]: task["dependencies"] for task in tasks}
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    def visit(task_id: str) -> None:
+        if task_id in visiting:
+            raise PrototypeError("task dependency cycle")
+        if task_id in visited:
+            return
+        visiting.add(task_id)
+        for dependency in graph[task_id]:
+            visit(dependency)
+        visiting.remove(task_id)
+        visited.add(task_id)
+    for task_id in sorted(graph):
+        visit(task_id)
+    return {"schema_version": 2, "tasks": sorted(tasks, key=lambda item: item["id"])}
+
+
+def rebuild_indexes(root: Path) -> None:
+    contract_index = build_contract_index(root)
+    task_index = build_task_index(root)
+    atomic_write_json(root / "generated" / "contract-index.json", contract_index)
+    atomic_write_json(root / "generated" / "task-index.json", task_index)
+    task_source = root / "tasks" / "tasks.md"
+    handoff = {
+        "schema_version": 1,
+        "source_digest": "sha256:" + hashlib.sha256(task_source.read_bytes()).hexdigest(),
+        "task_ids": [task["id"] for task in task_index["tasks"]],
+    }
+    atomic_write_json(root / "tasks" / "implementation-handoff.json", handoff)
+
+
+def _validate_generated_cache(root: Path, relative: str, expected: dict[str, Any], findings: list[dict[str, str]], area: str) -> None:
+    try:
+        actual = load_json(root / relative)
+    except PrototypeError:
+        findings.append(_finding("WF-GENERATED-CACHE-REPAIRABLE", relative, area, "repairable"))
+        return
+    if actual != expected:
+        findings.append(_finding("WF-GENERATED-CACHE-REPAIRABLE", relative, area, "repairable"))
+
+
+def _contract_state(root: Path, index: dict[str, Any] | None, findings: list[dict[str, str]]) -> str:
+    if index is None:
+        return "unknown"
+    operation_files: dict[str, Path] = {}
+    entity_files: dict[str, Path] = {}
+    try:
+        for path in sorted((root / "design" / "operations").glob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            matches = list(OPERATION_RE.finditer(text))
+            if len(matches) != 1 or matches[0].group("id") in operation_files:
+                raise PrototypeError(f"operation file must contain one unique operation ID: {path.name}")
+            operation_files[matches[0].group("id")] = path
+        for path in sorted((root / "design" / "entities").glob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            matches = list(ENTITY_RE.finditer(text))
+            if len(matches) != 1 or matches[0].group("id") in entity_files:
+                raise PrototypeError(f"entity file must contain one unique entity ID: {path.name}")
+            entity_files[matches[0].group("id")] = path
+    except (OSError, UnicodeError, PrototypeError) as exc:
+        findings.append(_finding("WF-CONTRACT-CONSUMER-MALFORMED", str(exc), "contract"))
+        return "unknown"
+    blocked = False
+    for contract in index["contracts"]:
+        marker = f"[contract:{contract['id']}]"
+        for operation_id in contract["operation_ids"]:
+            path = operation_files.get(operation_id)
+            if path is None:
+                findings.append(_finding("WF-CONTRACT-OPERATION-MISSING", f"{contract['id']}: {operation_id}", "contract"))
+                blocked = True
+            elif marker not in path.read_text(encoding="utf-8"):
+                findings.append(_finding("WF-CONTRACT-CONSUMER-MISSING", f"{contract['id']}: operation {operation_id}", "contract"))
+                blocked = True
+        for entity_id in contract["entity_ids"]:
+            path = entity_files.get(entity_id)
+            if path is None:
+                findings.append(_finding("WF-CONTRACT-ENTITY-MISSING", f"{contract['id']}: {entity_id}", "contract"))
+                blocked = True
+            elif marker not in path.read_text(encoding="utf-8"):
+                findings.append(_finding("WF-CONTRACT-CONSUMER-MISSING", f"{contract['id']}: entity {entity_id}", "contract"))
+                blocked = True
+    return "blocking" if blocked else "verified"
+
+
+def _files(root: Path, directories: list[str], exclude_names: set[str] | None = None) -> set[str]:
+    result: set[str] = set()
+    excluded = exclude_names or set()
+    for directory in directories:
+        base = root / directory
+        if base.is_dir():
+            for path in sorted(base.rglob("*")):
+                if path.is_file() and not path.name.endswith(".lock") and path.name not in excluded:
+                    result.add(path.relative_to(root).as_posix())
+    return result
+
+
+def _check_receipt(
+    root: Path,
+    relative: str,
+    expected_kind: str,
+    expected_scope: set[str],
+    ledger: dict[str, dict[str, Any]],
+    findings: list[dict[str, str]],
+    area: str,
+) -> tuple[str, str | None]:
+    path = root / relative
+    if not path.is_file():
+        findings.append(_finding("WF-RECEIPT-MISSING", relative, area))
+        return "missing", None
+    try:
+        receipt = load_json(path)
+        identity, outcome = _validate_receipt_shape(root, receipt, ledger, expected_kind)
+        paths = receipt["subject"]["paths"]
+        if set(paths) != expected_scope:
+            findings.append(_finding("WF-RECEIPT-STALE", relative, area))
+            return "stale", identity
+        current = subject_digest(root, paths)
+        if current != receipt["subject"].get("digest"):
+            code = "WF-HUMAN-APPROVAL-STALE" if expected_kind == "human-approval" else "WF-RECEIPT-STALE"
+            findings.append(_finding(code, relative, area))
+            return "stale", identity
+        state = "current" if outcome in {"pass", "approved", "not_required"} else outcome
+        return state, identity
+    except PrototypeError as exc:
+        findings.append(_finding("WF-RECEIPT-MALFORMED", f"{relative}: {exc}", area))
+        return "unknown", None
+
+
+def _check_event_receipt(
+    root: Path,
+    ledger: dict[str, dict[str, Any]],
+    event_type: str,
+    subject_id: str,
+    findings: list[dict[str, str]],
+    area: str,
+) -> tuple[str, str | None]:
+    try:
+        event = current_event(ledger, event_type, subject_id)
+        if event is None:
+            findings.append(_finding("WF-EVENT-MISSING", f"{event_type}: {subject_id}", area))
+            return "missing", None
+        scope = scope_for_event(root, ledger, event)
+        return _check_receipt(root, receipt_relative(event), event_type, scope, ledger, findings, area)
+    except PrototypeError as exc:
+        findings.append(_finding("WF-EVENT-CHAIN-MALFORMED", f"{event_type}: {exc}", area))
+        return "unknown", None
+
+
+def _task_states(
+    root: Path,
+    index: dict[str, Any] | None,
+    ledger: dict[str, dict[str, Any]],
+    human_approval: str,
+    reserved_review_identities: set[str],
+    findings: list[dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    if index is None:
+        return {}
+    result: dict[str, dict[str, str]] = {}
+    for task in index["tasks"]:
+        task_id = task["id"]
+        preflight, preflight_actor = _check_event_receipt(root, ledger, "preflight", task_id, findings, "implementation")
+        preflight_event = None
+        try:
+            preflight_event = current_event(ledger, "preflight", task_id)
+            implementation_event = current_event(ledger, "implementation", task_id)
+        except PrototypeError as exc:
+            findings.append(_finding("WF-EVENT-CHAIN-MALFORMED", f"implementation: {exc}", "implementation"))
+            implementation_event = None
+            implementation = "unknown"
+        else:
+            implementation = "absent" if implementation_event is None else implementation_event.get("outcome", "unknown")
+        if preflight_event is not None and implementation_event is not None:
+            if implementation_event["sequence"] < preflight_event["sequence"]:
+                implementation_event = None
+                implementation = "absent"
+            elif implementation_event["sequence"] > preflight_event["sequence"]:
+                findings.append(_finding("WF-EVIDENCE-ATTEMPT-MISMATCH", f"preflight: {task_id}", "implementation"))
+                preflight = "stale"
+        if implementation_event is None:
+            result[task_id] = {
+                "completion_gate": "blocked",
+                "conformance": "missing",
+                "implementation": implementation,
+                "preflight": preflight,
+                "verification": "missing",
+            }
+            continue
+        try:
+            paths = implementation_event.get("changed_paths", [])
+            if implementation == "rolled_back":
+                paths = []
+            elif not paths:
+                raise PrototypeError("implementation event has no changed_paths")
+            if not implementation_event.get("base_revision") or not implementation_event.get("head_revision") or implementation_event.get("base_revision") == implementation_event.get("head_revision") or implementation_event.get("current_revision") != implementation_event.get("head_revision"):
+                raise PrototypeError("implementation revision evidence is invalid")
+            targets = [safe_path(root, item) for item in paths]
+            if implementation != "rolled_back":
+                implementation = "observed" if all(path.is_file() for path in targets) else "absent"
+            implementer = implementation_event["identity"]
+        except (PrototypeError, KeyError, TypeError) as exc:
+            findings.append(_finding("WF-TASK-MALFORMED", f"{task_id}: {exc}", "task"))
+            result[task_id] = {"completion_gate": "unknown", "conformance": "unknown", "implementation": "unknown", "preflight": "unknown", "verification": "unknown"}
+            continue
+        verification, _ = _check_event_receipt(root, ledger, "verification", task_id, findings, "implementation")
+        conformance, conformance_actor = _check_event_receipt(root, ledger, "conformance", task_id, findings, "implementation")
+        verification_event = current_event(ledger, "verification", task_id)
+        conformance_event = current_event(ledger, "conformance", task_id)
+        if verification_event is not None and verification_event.get("implementation_event_id") != implementation_event["id"]:
+            findings.append(_finding("WF-EVIDENCE-ATTEMPT-MISMATCH", f"verification: {task_id}", "implementation"))
+            verification = "stale"
+        if conformance_event is not None and (
+            conformance_event.get("implementation_event_id") != implementation_event["id"]
+            or conformance_event.get("verification_event_id") != (verification_event or {}).get("id")
+        ):
+            findings.append(_finding("WF-EVIDENCE-ATTEMPT-MISMATCH", f"conformance: {task_id}", "implementation"))
+            conformance = "stale"
+        if preflight_actor == implementer or conformance_actor == implementer or (preflight_actor is not None and preflight_actor == conformance_actor):
+            findings.append(_finding("WF-REVIEWER-NOT-INDEPENDENT", task_id, "implementation"))
+            if preflight_actor == implementer:
+                preflight = "unknown"
+            if conformance_actor == implementer:
+                conformance = "unknown"
+            if preflight_actor is not None and preflight_actor == conformance_actor:
+                preflight = conformance = "unknown"
+        if any(identity in reserved_review_identities for identity in (preflight_actor, implementer, conformance_actor) if identity is not None):
+            findings.append(_finding("WF-REVIEWER-NOT-INDEPENDENT", f"planning/implementation identity collision: {task_id}", "implementation"))
+            preflight = conformance = "unknown"
+        if implementation == "observed" and (preflight != "current" or verification != "current" or conformance != "current"):
+            findings.append(_finding("WF-IMPLEMENTATION-OBSERVED-UNVERIFIED", task_id, "implementation"))
+        completion = "verified" if all((implementation == "observed", human_approval == "current", preflight == "current", verification == "current", conformance == "current")) else "blocked"
+        result[task_id] = {
+            "completion_gate": completion,
+            "conformance": conformance,
+            "implementation": implementation,
+            "preflight": preflight,
+            "verification": verification,
+        }
+    return result
+
+
+def scan(root: Path, ledger_path: Path) -> dict[str, Any]:
+    root = root.resolve()
+    if not root.is_dir():
+        raise PrototypeError(f"fixture root does not exist: {root}")
+    findings: list[dict[str, str]] = []
+    ledger = load_event_ledger(ledger_path, findings)
+    try:
+        contracts = build_contract_index(root)
+        _validate_generated_cache(root, "generated/contract-index.json", contracts, findings, "contract")
+    except PrototypeError as exc:
+        findings.append(_finding("WF-CONTRACT-SOURCE-MALFORMED", str(exc), "contract"))
+        contracts = None
+    contract_state = _contract_state(root, contracts, findings)
+    try:
+        tasks_index = build_task_index(root)
+        _validate_generated_cache(root, "generated/task-index.json", tasks_index, findings, "task")
+    except PrototypeError as exc:
+        findings.append(_finding("WF-TASK-SOURCE-MALFORMED", str(exc), "task"))
+        tasks_index = None
+
+    discovery, _ = _check_event_receipt(root, ledger, "technical-discovery", "FEAT-002", findings, "discovery")
+    provenance, provenance_actor = _check_event_receipt(root, ledger, "feature-assurance-provenance", "FEAT-002", findings, "assurance")
+    implementability, implementability_actor = _check_event_receipt(root, ledger, "feature-assurance-implementability", "FEAT-002", findings, "assurance")
+    if provenance_actor is not None and provenance_actor == implementability_actor:
+        findings.append(_finding("WF-REVIEWER-NOT-INDEPENDENT", "feature assurance lenses share identity", "assurance"))
+        provenance = implementability = "unknown"
+    try:
+        designer = current_event(ledger, "feature-design", "FEAT-002")
+        designer_identity = designer["identity"] if designer else None
+    except PrototypeError:
+        designer_identity = None
+    if designer_identity is None or designer_identity in {provenance_actor, implementability_actor}:
+        findings.append(_finding("WF-REVIEWER-NOT-INDEPENDENT", "feature reviewer must differ from designer", "assurance"))
+        provenance = implementability = "unknown"
+    human_approval, _ = _check_event_receipt(root, ledger, "human-approval", "FEAT-002", findings, "approval")
+    if provenance != "current" or implementability != "current":
+        human_approval = "stale"
+    reserved_identities = {identity for identity in (designer_identity, provenance_actor, implementability_actor) if identity is not None}
+    tasks = _task_states(root, tasks_index, ledger, human_approval, reserved_identities, findings)
+
+    findings.sort(key=lambda item: (item["area"], item["code"], item["message"]))
+    unknown_codes = {"WF-ARTIFACT-MALFORMED", "WF-EVENT-LEDGER-MALFORMED", "WF-CONTRACT-SOURCE-MALFORMED", "WF-TASK-SOURCE-MALFORMED", "WF-TASK-MALFORMED", "WF-CONTRACT-CONSUMER-MALFORMED"}
+    artifact_health = "unknown" if any(item["code"] in unknown_codes for item in findings) else "repairable" if any(item["severity"] == "repairable" for item in findings) else "verified"
+    return {
+        "finding_count": len(findings),
+        "findings": findings,
+        "schema_version": 3,
+        "state": {
+            "artifact_health": artifact_health,
+            "contract_coverage": contract_state,
+            "feature_assurance": {"implementability": implementability, "provenance": provenance},
+            "human_approval": human_approval,
+            "tasks": tasks,
+            "technical_discovery": discovery,
+        },
+    }
+
+
+def gate_failed(report: dict[str, Any], gate: str) -> bool:
+    state = report["state"]
+    if state["artifact_health"] not in {"verified", "repairable"}:
+        return True
+    assurance_ready = (
+        state["contract_coverage"] == "verified"
+        and state["technical_discovery"] == "current"
+        and all(value == "current" for value in state["feature_assurance"].values())
+        and state["human_approval"] == "current"
+    )
+    start_ready = assurance_ready and bool(state["tasks"]) and all(task["preflight"] == "current" for task in state["tasks"].values())
+    completion_ready = start_ready and all(task["completion_gate"] == "verified" for task in state["tasks"].values())
+    return not {"assurance": assurance_ready, "implementation-start": start_ready, "implementation-completion": completion_ready, "all": completion_ready}[gate]
+
+
+def run_fixture(source: Path, destination: Path, seal: bool, ledger_path: Path) -> dict[str, Any]:
+    if destination.exists():
+        raise PrototypeError(f"destination already exists: {destination}")
+    destination.mkdir(parents=True)
+    fixture = destination / "input"
+    shutil.copytree(source, fixture)
+    shutil.rmtree(fixture / "receipts", ignore_errors=True)
+    rebuild_indexes(fixture)
+    if seal:
+        ledger = load_event_ledger(ledger_path)
+        events = sorted((event for event in ledger.values() if event["type"] in RECEIPT_TYPES), key=lambda event: event["workflow_sequence"])
+        for event in events:
+            prepare_receipt(fixture, ledger_path, event["id"])
+            seal_event_receipt(fixture, ledger_path, event["id"])
+    report = scan(fixture, ledger_path)
+    atomic_write_json(destination / "report.json", report)
+    return report
+
+
+def tree_digest(root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(item for item in root.rglob("*") if item.is_file() and not item.name.endswith(".lock")):
+        relative = path.relative_to(root).as_posix()
+        digest.update(relative.encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return "sha256:" + digest.hexdigest()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("status", "check"):
+        command = commands.add_parser(name)
+        command.add_argument("root", type=Path)
+        command.add_argument("--event-ledger", required=True, type=Path)
+        command.add_argument("--output", type=Path)
+        if name == "check":
+            command.add_argument("--gate", choices=["assurance", "implementation-start", "implementation-completion", "all"], default="all")
+    for name in ("prepare-receipt", "bind-receipt", "seal-receipt"):
+        receipt_command = commands.add_parser(name)
+        receipt_command.add_argument("root", type=Path)
+        receipt_command.add_argument("--event-ledger", required=True, type=Path)
+        receipt_command.add_argument("--event-id", required=True)
+    rebuild = commands.add_parser("rebuild-indexes")
+    rebuild.add_argument("root", type=Path)
+    doctor = commands.add_parser("doctor")
+    doctor.add_argument("root", type=Path)
+    doctor.add_argument("--event-ledger", required=True, type=Path)
+    doctor.add_argument("--output", type=Path)
+    run = commands.add_parser("run-fixture")
+    run.add_argument("source", type=Path)
+    run.add_argument("destination", type=Path)
+    run.add_argument("--event-ledger", required=True, type=Path)
+    run.add_argument("--seal", action="store_true")
+    compare = commands.add_parser("compare-tree")
+    compare.add_argument("first", type=Path)
+    compare.add_argument("second", type=Path)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command in {"status", "check"}:
+            report = scan(args.root, args.event_ledger)
+            if args.output:
+                atomic_write_json(args.output, report)
+            else:
+                sys.stdout.buffer.write(_stable_bytes(report))
+            return 1 if args.command == "check" and gate_failed(report, args.gate) else 0
+        if args.command == "prepare-receipt":
+            prepare_receipt(args.root, args.event_ledger, args.event_id)
+            return 0
+        if args.command == "bind-receipt":
+            bind_receipt(args.root, args.event_ledger, args.event_id)
+            return 0
+        if args.command == "seal-receipt":
+            seal_event_receipt(args.root, args.event_ledger, args.event_id)
+            return 0
+        if args.command == "rebuild-indexes":
+            rebuild_indexes(args.root)
+            return 0
+        if args.command == "doctor":
+            rebuild_indexes(args.root)
+            report = scan(args.root, args.event_ledger)
+            if args.output:
+                atomic_write_json(args.output, report)
+            else:
+                sys.stdout.buffer.write(_stable_bytes(report))
+            return 1 if gate_failed(report, "all") else 0
+        if args.command == "run-fixture":
+            run_fixture(args.source, args.destination, args.seal, args.event_ledger)
+            return 0
+        if args.command == "compare-tree":
+            first, second = tree_digest(args.first), tree_digest(args.second)
+            print(json.dumps({"first": first, "second": second, "identical": first == second}, sort_keys=True))
+            return 0 if first == second else 1
+    except PrototypeError as exc:
+        print(f"workflowctl: {exc}", file=sys.stderr)
+        return 2
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,1 @@
+{"command":["go","test","./prototype"],"exit_code":0,"input_digest":"sha256:fixture","schema_version":1,"stderr_sha256":"sha256:empty","stdout_sha256":"sha256:pass","tool_version":"go1.25"}

@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "environment": {
+    "git_revision": "head-001",
+    "root_relative_cwd": ".",
+    "tool_version": "go fixture"
+  },
+  "exit_code": 0,
+  "input_digests": {},
+  "schema_version": 1,
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

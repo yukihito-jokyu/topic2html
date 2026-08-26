@@ -1,0 +1,55 @@
+name: Skill Workflow CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".agents/**"
+      - "documents/.agents/**"
+      - "documents/.ai/**"
+      - "documents/tools/**"
+      - "AGENTS.md"
+      - "documents/AGENTS.md"
+      - "Taskfile.yml"
+      - ".github/workflows/workflow-ci.yml"
+  pull_request:
+    paths:
+      - ".agents/**"
+      - "documents/.agents/**"
+      - "documents/.ai/**"
+      - "documents/tools/**"
+      - "AGENTS.md"
+      - "documents/AGENTS.md"
+      - "Taskfile.yml"
+      - ".github/workflows/workflow-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Workflow engine regressionを実行
+        run: python3 -B -m unittest discover -s documents/tools/workflowctl/tests -v
+
+      - name: Skill topologyとregression網羅を検査
+        run: python3 documents/tools/check_skill_architecture.py
+
+      - name: Skill実行評価summaryの再現性を検査
+        run: python3 documents/tools/summarize_skill_eval.py documents/.ai/skill-eval-workspace --check
+
+      - name: Implementation Skill registryの再現性を検査
+        run: python3 documents/tools/generate_implementation_registry.py --check
+
+      - name: Workflow gateを復元・検査
+        run: python3 documents/tools/workflowctl/workflowctl.py check documents/tools/workflowctl/fixtures/healthy --event-ledger documents/tools/workflowctl/trusted/ledger.json --gate all
+
+      - name: 実成果物が旧stateだけでreadyにならないことを検査
+        run: python3 documents/tools/workflowctl/project_adapter.py audit .
+
+      - name: 実成果物のhandoff view再現性を検査
+        run: python3 documents/tools/workflowctl/project_adapter.py generate-handoffs . --check

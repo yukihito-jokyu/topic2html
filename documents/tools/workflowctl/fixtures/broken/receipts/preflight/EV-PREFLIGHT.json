@@ -1,0 +1,35 @@
+{
+  "assertion": "implementation start conditions are satisfied",
+  "event_digest": "sha256:d6502cab6beed7f7a2d8adf4fcdd999ff04392e38ac5204f75b6458baf4a5af6",
+  "event_id": "EV-PREFLIGHT",
+  "kind": "preflight",
+  "result": "pass",
+  "schema_version": 3,
+  "subject": {
+    "digest": "sha256:8d796225002c5c6d2a380eda4263ae579da4cc9c9982b783d9863807b4d9b805",
+    "paths": [
+      "design/database-schema.md",
+      "design/decisions/DEC-ARCH-001.md",
+      "design/entities/delivery_record.md",
+      "design/entities/generation_request.md",
+      "design/operations/create-generation-request.md",
+      "design/operations/deliver-generation.md",
+      "design/transactions.md",
+      "planning/features.md",
+      "receipts/feature-assurance-implementability/EV-IMPLEMENTABILITY.json",
+      "receipts/feature-assurance-provenance/EV-PROVENANCE.json",
+      "receipts/human-approval/EV-APPROVAL.json",
+      "receipts/technical-discovery/EV-DISCOVERY.json",
+      "requirements/specification.md",
+      "tasks/implementation-handoff.json",
+      "tasks/tasks.md",
+      "technical-discovery/conclusion.md",
+      "technical-discovery/evidence.json",
+      "technical-discovery/experiment-plan.md",
+      "technical-discovery/question.md"
+    ]
+  },
+  "upstream_events": {
+    "EV-APPROVAL": "sha256:6c10b129e0545d2f967b882e6c07817df10cca4e94738b0e1c1afa5ea8c183ec"
+  }
+}

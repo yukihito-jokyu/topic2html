@@ -9,3 +9,5 @@ test-results/
 debug-storybook.log
 .env
 .certs/
+__pycache__/
+documents/tools/workflowctl/fixtures/**/*.lock

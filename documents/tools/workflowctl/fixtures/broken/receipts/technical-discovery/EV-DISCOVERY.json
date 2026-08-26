@@ -1,0 +1,18 @@
+{
+  "assertion": "experiment supports the technology claim",
+  "event_digest": "sha256:bed2618ec96c84f070a6ef827fd93cfae2653781c9735519ece7e8cc355b294b",
+  "event_id": "EV-DISCOVERY",
+  "kind": "technical-discovery",
+  "result": "pass",
+  "schema_version": 3,
+  "subject": {
+    "digest": "sha256:0b3f10040a1c6c8e886e8ce09f5570fb002a1dd7575a512b7d6009f434022f6f",
+    "paths": [
+      "technical-discovery/conclusion.md",
+      "technical-discovery/evidence.json",
+      "technical-discovery/experiment-plan.md",
+      "technical-discovery/question.md"
+    ]
+  },
+  "upstream_events": {}
+}

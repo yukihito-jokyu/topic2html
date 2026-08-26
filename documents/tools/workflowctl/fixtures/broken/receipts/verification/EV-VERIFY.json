@@ -1,0 +1,43 @@
+{
+  "assertion": "recorded commands passed",
+  "event_digest": "sha256:fec48744043d3e20a8edfdf3286d6eb2a07b9cb9e2c0ea8c29607d73d0c9a794",
+  "event_id": "EV-VERIFY",
+  "evidence": [
+    {
+      "digest": "sha256:036e75a03c10204f29ce96bb6fc1094d8509bc32447d1d59b04b5c44287b30e4",
+      "path": "evidence/runs/EV-VERIFY.json"
+    }
+  ],
+  "kind": "verification",
+  "result": "pass",
+  "schema_version": 3,
+  "subject": {
+    "digest": "sha256:2949f7b95e280ecde72e3b625533c433faa73695373473b5ae74ab232f875fb7",
+    "paths": [
+      "backend/usecase/create_generation.go",
+      "design/database-schema.md",
+      "design/decisions/DEC-ARCH-001.md",
+      "design/entities/delivery_record.md",
+      "design/entities/generation_request.md",
+      "design/operations/create-generation-request.md",
+      "design/operations/deliver-generation.md",
+      "design/transactions.md",
+      "planning/features.md",
+      "receipts/feature-assurance-implementability/EV-IMPLEMENTABILITY.json",
+      "receipts/feature-assurance-provenance/EV-PROVENANCE.json",
+      "receipts/human-approval/EV-APPROVAL.json",
+      "receipts/preflight/EV-PREFLIGHT.json",
+      "receipts/technical-discovery/EV-DISCOVERY.json",
+      "requirements/specification.md",
+      "tasks/implementation-handoff.json",
+      "tasks/tasks.md",
+      "technical-discovery/conclusion.md",
+      "technical-discovery/evidence.json",
+      "technical-discovery/experiment-plan.md",
+      "technical-discovery/question.md"
+    ]
+  },
+  "upstream_events": {
+    "EV-IMPLEMENT": "sha256:275adc49fcf31d771e5e8f8c7e8e8968366f8067105cf88a315d2b4d7c8a17d4"
+  }
+}

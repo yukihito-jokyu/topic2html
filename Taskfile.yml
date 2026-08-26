@@ -95,8 +95,51 @@ tasks:
     cmds:
       - cd backend && bash ../scripts/run-postgres-integration.sh
 
+  workflow:test:
+    desc: 決定論workflow engineと時系列・失効・retryのregression testを実行する
+    cmds:
+      - python3 -B -m unittest discover -s documents/tools/workflowctl/tests -v
+
+  workflow:status:
+    desc: 実リポジトリのworkflow stateを成果物とreceiptから再計算する
+    cmds:
+      - python3 documents/tools/workflowctl/project_adapter.py status .
+
+  workflow:check:
+    desc: 実リポジトリのPlanning readinessを検査する
+    requires:
+      vars: [WORKFLOW_EVENT_LEDGER]
+    cmds:
+      - python3 documents/tools/workflowctl/project_adapter.py check . --event-ledger "{{.WORKFLOW_EVENT_LEDGER}}" --gate planning-ready
+
+  workflow:fixture-check:
+    desc: workflow engineのhealthy fixtureを検査する
+    cmds:
+      - python3 documents/tools/workflowctl/workflowctl.py check documents/tools/workflowctl/fixtures/healthy --event-ledger documents/tools/workflowctl/trusted/ledger.json --gate all
+
+  workflow:doctor:
+    desc: 実リポジトリのhandoff JSONとregistry viewを再生成する
+    cmds:
+      - python3 documents/tools/workflowctl/project_adapter.py generate-handoffs .
+      - python3 documents/tools/generate_implementation_registry.py
+      - python3 documents/tools/workflowctl/project_adapter.py status .
+
+  workflow:skill-check:
+    desc: Skill topology、旧Skill参照、eval網羅、生成view宣言を検査する
+    cmds:
+      - python3 documents/tools/check_skill_architecture.py
+      - python3 documents/tools/summarize_skill_eval.py documents/.ai/skill-eval-workspace --check
+      - python3 documents/tools/generate_implementation_registry.py --check
+      - python3 documents/tools/workflowctl/project_adapter.py generate-handoffs . --check
+
+  workflow:generate-views:
+    desc: Implementation Skill registryのcompatibility viewを再生成する
+    cmds:
+      - python3 documents/tools/workflowctl/project_adapter.py generate-handoffs .
+      - python3 documents/tools/generate_implementation_registry.py
+
   verify:
-    deps: [frontend:verify, backend:verify]
+    deps: [frontend:verify, backend:verify, workflow:test, workflow:fixture-check, workflow:skill-check]
 
   run:
     dir: backend

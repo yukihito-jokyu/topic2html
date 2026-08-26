@@ -1,0 +1,25 @@
+{
+  "contracts": [
+    {
+      "entity_ids": [
+        "delivery_record"
+      ],
+      "id": "TX-DELIVERY",
+      "operation_ids": [
+        "OP-DELIVER"
+      ],
+      "source": "design/transactions.md"
+    },
+    {
+      "entity_ids": [
+        "generation_request"
+      ],
+      "id": "TX-T4-REQUEST-ONLY",
+      "operation_ids": [
+        "OP-CREATE"
+      ],
+      "source": "design/transactions.md"
+    }
+  ],
+  "schema_version": 2
+}

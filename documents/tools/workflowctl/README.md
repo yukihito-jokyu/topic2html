@@ -1,0 +1,35 @@
+# workflowctl
+
+Planning/Implementation Skillの間にある決定論engine。利用者はYAMLやdigestを編集しない。
+
+## Production adapter
+
+`project_adapter.py status/check <repository-root>`は実リポジトリのFeature/Task/current receiptを列挙する。旧state/handoffだけでreadyを返さない。Task本文は自由記述Markdown、制御入力はAI管理の`tasks.manifest.json`に分離し、`generate-handoffs`は後者から重複本文を持たないJSON viewを生成する。
+
+host/orchestratorが提供するevent ledgerに対し、`prepare-receipt`→`bind-receipt`→`seal-receipt`をevent ID単位で実行する。`status/check --event-ledger <external-path>`は、explicit upstream event ID、参照元を含むevent/receipt digest、canonical scope、reviewer identity、handoff freshness、Task dependency、preflight/implementation/verification/conformance attemptを検証し、Planning readiness、実装開始、実装完了を導出する。repository内でAIが作ったledgerを信頼根拠にしない。
+
+`workflowctl.py`の`fixtures/healthy|broken`はengine contractのregession test専用であり、実リポジトリの完了根拠にしない。
+
+- `status`: repository観測から状態を診断する。blockingでも診断自体はexit 0。
+- `check --gate`: planning-ready、implementation-start、implementation-completionを検査する。Task/Featureを絞る場合は`--subject-id`を使う。
+- `prepare/bind/seal-receipt --event-id`: 現在stageのappend-only receiptを扱う。
+- `rebuild-indexes`: contract/task indexとhandoffをcanonical markerから再生成する。
+- `doctor`: repairable cacheを再生成してからgateを再検査する。
+
+verification eventは`capture_command.py`がexclusive-createしたraw evidenceのpath/digestを持つ。receipt封印時にargv、exit、root-relative cwd、git revision、evidence digestを再検査し、実装headと一致しない結果をpassにしない。
+
+receiptは、review・承認結果とその時点の成果物を結び、後のAI誤操作や古い結果の再利用を検出する。`trusted/ledger.json`はtest fixtureであり、本番の信頼根拠ではない。本番ではhost/orchestratorからworkspace外event storeを注入する。hostの署名済みevent APIがない場合は誤操作検出までであり、project外からの改ざん不可を暗号学的に証明するものではない。
+
+```sh
+task workflow:check WORKFLOW_EVENT_LEDGER=/absolute/path/to/host-events.json
+python3 documents/tools/workflowctl/project_adapter.py check . --event-ledger /absolute/path/to/host-events.json --gate implementation-start --subject-id TASK-002-03
+python3 documents/tools/workflowctl/project_adapter.py check . --event-ledger /absolute/path/to/host-events.json --gate implementation-completion --subject-id TASK-002-03
+```
+
+## Migration
+
+1. 旧YAMLを`legacy_observed`として読む。完了証拠へ昇格しない。
+2. canonical成果物からindex/handoff JSONを生成する。
+3. review・approvalを新eventで再確認した時点からreceiptを作る。過去の人間承認を推測で生成しない。
+4. downstream reader移行中だけYAML compatibility viewを生成する。
+5. readerが0件になったことを検索・CIで確認後、YAML viewを削除する。

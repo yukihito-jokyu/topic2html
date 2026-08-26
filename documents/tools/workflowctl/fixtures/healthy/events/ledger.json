@@ -1,0 +1,13 @@
+{
+  "events": [
+    {"id":"EV-DISCOVERY","identity":"discovery-agent","source":"orchestrator-run-event","type":"technical-discovery"},
+    {"id":"EV-PROVENANCE","identity":"reviewer-provenance","source":"orchestrator-run-event","type":"feature-assurance-provenance"},
+    {"id":"EV-IMPLEMENTABILITY","identity":"reviewer-implementability","source":"orchestrator-run-event","type":"feature-assurance-implementability"},
+    {"id":"EV-APPROVAL","identity":"human-user","source":"platform-human-event","type":"human-approval"},
+    {"id":"EV-PREFLIGHT","identity":"reviewer-preflight","source":"orchestrator-run-event","type":"preflight"},
+    {"id":"EV-IMPLEMENT","identity":"implementation-agent","source":"orchestrator-run-event","type":"implementation"},
+    {"id":"EV-VERIFY","identity":"verification-agent","source":"orchestrator-run-event","type":"verification"},
+    {"id":"EV-CONFORMANCE","identity":"reviewer-conformance","source":"orchestrator-run-event","type":"conformance"}
+  ],
+  "schema_version": 1
+}
