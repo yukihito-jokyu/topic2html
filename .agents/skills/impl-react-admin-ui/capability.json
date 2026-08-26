@@ -1,0 +1,15 @@
+{
+  "capabilities": [
+    "react-admin-ui",
+    "same-origin-management-api-client",
+    "accessibility-and-responsive-ui"
+  ],
+  "evidence": [
+    "AGENTS.md",
+    "documents/design/decisions/DEC-ARCH-001.md",
+    "documents/design/decisions/DEC-ARCH-002.md",
+    "documents/design/decisions/DEC-ARCH-003.md"
+  ],
+  "name": "impl-react-admin-ui",
+  "status": "active"
+}

@@ -1,7 +1,6 @@
 ---
 name: shadcn
 description: shadcn components と projects を管理します — 追加、検索、修正、デバッグ、スタイリング、UI 構成。project context、component docs、usage examples を提供します。shadcn/ui、component registries、presets、--preset codes、または components.json file を持つ project を扱うときに適用します。"shadcn init"、"--preset で app を作成"、"--preset に切り替え" にも反応します。
-user-invocable: false
 allowed-tools: Bash(npx shadcn@latest *), Bash(pnpm dlx shadcn@latest *), Bash(bunx --bun shadcn@latest *)
 ---
 
@@ -9,15 +8,18 @@ allowed-tools: Bash(npx shadcn@latest *), Bash(pnpm dlx shadcn@latest *), Bash(b
 
 UI、components、design systems を構築するための framework です。コンポーネントは CLI によって source code としてユーザーの project に追加されます。
 
+## topic2htmlでの責務境界
+
+- registry検索、preset解決、component追加・更新というshadcn固有contractを所有する。
+- 画面要件、状態、API連携、最終compositionは`impl-react-admin-ui`が所有する。
+- React Skillから呼ばれた場合、追加・更新したcomponent、registry/version、既存fileへの影響を返してReact Skillへ制御を戻す。
+- Skillを使わないCIでも必要なaccessibility・UI境界検査をこのSkill内へ閉じ込めない。
+
 > **IMPORTANT:** すべての CLI commands は、project の `packageManager` に応じて project の package runner で実行します: `npx shadcn@latest`、`pnpm dlx shadcn@latest`、または `bunx --bun shadcn@latest`。以下の例は `npx shadcn@latest` を使っていますが、project に合う runner に置き換えてください。
 
 ## 現在のプロジェクトコンテキスト
 
-```json
-!`npx shadcn@latest info --json`
-```
-
-上の JSON には project config と installed components が含まれます。任意の component の documentation と example URLs を取得するには `npx shadcn@latest docs <component>` を使います。
+作業開始時に`components.json`、既存global CSS、installed component、近接testを読み、projectに合うrunnerで`shadcn info --json`を実行します。contextが既に注入されたと假定しません。任意のcomponentのdocumentationとexample URLは`shadcn docs <component>`で取得します。
 
 ## Principles
 
@@ -143,7 +145,7 @@ UI、components、design systems を構築するための framework です。コ
 
 - **`aliases`** → imports には実際の alias prefix（例: `@/`, `~/`）を使います。hardcode しません。
 - **`isRSC`** → `true` の場合、`useState`、`useEffect`、event handlers、browser APIs を使う components には file 先頭に `"use client"` が必要です。この directive を助言するときは必ずこの field を参照します。
-- **`tailwindVersion`** → `"v4"` は `@theme inline` blocks を使い、`"v3"` は `tailwind.config.js` を使います。
+- **`tailwindVersion`** → 参考情報であり、versionだけで構成を置き換えません。既存global CSS、config、build testを一次証拠とします。
 - **`tailwindCssFile`** → custom CSS variables が定義される global CSS file。必ずこの file を編集し、新規 file は作りません。
 - **`style`** → component visual treatment（例: `nova`, `vega`）。
 - **`base`** → primitive library（`radix` または `base`）。component APIs と available props に影響します。
@@ -167,14 +169,14 @@ npx shadcn@latest docs button dialog select
 
 ## Workflow
 
-1. **project context を取得する** — 上ですでに注入されています。refresh が必要な場合は `npx shadcn@latest info` を再実行します。
+1. **project context を取得する** — `components.json`と現行fileを読み、projectに合うrunnerで`shadcn info --json`を実行します。
 2. **installed components を先に確認する** — `add` を実行する前に、project context の `components` list または `resolvedPaths.ui` directory を必ず確認します。追加されていない components を import せず、すでに installed のものを再追加しません。
 3. **components を探す** — `npx shadcn@latest search`。
 4. **docs と examples を取得する** — `npx shadcn@latest docs <component>` で URLs を取得し、その後 fetch します。installed していない registry items を閲覧するには `npx shadcn@latest view` を使います。installed components への変更を preview するには `npx shadcn@latest add --diff` を使います。
 5. **install または update する** — `npx shadcn@latest add`。既存 components を update する場合は、先に `--dry-run` と `--diff` で変更を preview します（下の [コンポーネント更新](#コンポーネント更新) 参照）。
 6. **third-party components の imports を修正する** — community registries（例: `@bundui`, `@magicui`）から components を追加した後、追加された non-UI files に `@/components/ui/...` のような hardcoded import paths がないか確認します。これらは project の実 alias と一致しない可能性があります。`npx shadcn@latest info` で正しい `ui` alias（例: `@workspace/ui/components`）を取得し、それに合わせて imports を書き換えます。CLI は自身の UI files の imports を書き換えますが、third-party registry components は project に合わない default paths を使う場合があります。
 7. **追加された components を review する** — 任意の registry から component または block を追加した後は、**必ず追加 files を読み、正しいことを検証します**。missing sub-components（例: `SelectGroup` なしの `SelectItem`）、missing imports、incorrect composition、[Critical Rules](#critical-rules) 違反を確認します。また、icon imports は project context の `iconLibrary` に置き換えます（例: registry item が `lucide-react` を使っているが project が `hugeicons` を使う場合は、imports と icon names を適切に差し替えます）。すべての問題を修正してから先に進みます。
-8. **Registry は明示されている必要がある** — ユーザーが block または component の追加を依頼したとき、**registry を推測してはいけません**。registry が指定されていない場合（例: `@shadcn`、`@tailark`、`owner/repo` などを指定せず「login block を追加して」と言う場合）は、どの registry を使うか確認します。ユーザーの代わりに default registry を選ばないでください。
+8. **Registryはread-only情報から解決する** — `components.json`とCLIでregistryが一意に決まるなら自走します。複数registryの異なるitemが候補となり、選択で結果が変わる場合だけ、影響と推奨を示してユーザーに確認します。
 9. **Presets の切り替え** — まずユーザーに確認します: **overwrite**、**partial**、**merge**、または **skip**?
    - **Inspect current preset**: `npx shadcn@latest preset resolve`。structured values が必要なら `--json` を使います。
    - **Inspect incoming preset**: `npx shadcn@latest preset decode <code>`。preset builder を共有または開くには `preset url <code>` または `preset open <code>` を使います。

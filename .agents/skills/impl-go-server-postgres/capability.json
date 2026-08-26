@@ -1,0 +1,16 @@
+{
+  "capabilities": [
+    "trusted-go-http-server",
+    "postgresql-pgx-persistence",
+    "sql-migration",
+    "server-side-external-boundary"
+  ],
+  "evidence": [
+    "AGENTS.md",
+    "documents/design/decisions/DEC-ARCH-001.md",
+    "documents/design/decisions/DEC-ARCH-002.md",
+    "documents/design/decisions/DEC-ARCH-003.md"
+  ],
+  "name": "impl-go-server-postgres",
+  "status": "active"
+}

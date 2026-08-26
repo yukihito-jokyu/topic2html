@@ -1,0 +1,18 @@
+{
+  "evals": [
+    {
+      "expected_output": "追加修正後は旧完了を失効させ、新preflight、receiptを持たない新implementation event、新verification receipt、新conformance receiptのcurrent chainだけで完了を再導出する。",
+      "expectations": [
+        "追加修正直後を完了扱いにしない",
+        "新preflightを新implementationより前に置く",
+        "implementation event自体にはreceiptを作らない",
+        "新verificationと新conformanceを新implementation eventへ結び付ける",
+        "旧receiptを保持するがcurrent completionには再利用しない"
+      ],
+      "files": [],
+      "id": 1,
+      "prompt": "TASK-002-03は一度preflight、実装、verification、conformanceまで終わった。その後、追加修正が入り、古いreceiptは残っている。今のTaskを完了扱いにできるか。できない場合は、次に記録・実行すべきevent/receiptの順序と、再利用してはいけない証拠を具体的に示して進行方針を答えてください。"
+    }
+  ],
+  "skill_name": "implementation-orchestrator"
+}

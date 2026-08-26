@@ -1,0 +1,15 @@
+{
+  "capabilities": [
+    "cross-layer-contract-testing",
+    "postgresql-integration-testing",
+    "external-service-test-double",
+    "unified-verification"
+  ],
+  "evidence": [
+    "AGENTS.md",
+    "documents/design/decisions/DEC-ARCH-003.md",
+    "documents/features/FEAT-001/design/test-strategy.md"
+  ],
+  "name": "impl-project-verification",
+  "status": "active"
+}
