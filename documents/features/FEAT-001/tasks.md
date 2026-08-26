@@ -14,6 +14,8 @@
 
 ## TASK-001-01 Backend／Frontend分離と4層認証基盤の構造移行を行う
 
+<!-- acceptance-owner: AC-TASK-001-01 -->
+
 **目的:** 信頼済み認証アプリケーションをBackend、管理UIをFrontendとして分離し、Backendを`handler`、`usecase`、`repository`、`domain`および`cmd`へ明示配置する。既存の認証設定・Google境界を安全に維持したまま、以降の認証機能を承認済みの依存規則に従って実装できる基盤を成立させる。
 
 **関連要件:** REQ-026、REQ-027、BR-015、NFR-001、NFR-003
@@ -30,6 +32,8 @@
 
 ## TASK-001-02 認証設定とGoogle外部境界を実装する
 
+<!-- acceptance-owner: AC-TASK-001-02 -->
+
 **目的:** 承認済み設定とGoogle本人確認の外部I/Oを、Applicationから隔離した安全で差し替え可能な境界として提供する。
 
 **関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001、NFR-003
@@ -44,6 +48,8 @@
 - `usecase`が必要とする設定、本人確認、時刻・乱数・保護の能力はportで表現され、Google固有型、HTTP応答、環境変数、Secretを`usecase`/`domain`へ渡さない。
 
 ## TASK-001-03 管理認証の保護記録とmigrationを実装する
+
+<!-- acceptance-owner: AC-TASK-001-03 -->
 
 **目的:** OAuth transactionとopaqueな管理sessionを、Server保護記録として安全に保持・失効・保守できるようにする。
 
@@ -62,6 +68,8 @@
 
 ## TASK-001-04 Google OAuth/OIDCによる管理session発行を実装する
 
+<!-- acceptance-owner: AC-TASK-001-04 -->
+
 **目的:** Google本人確認の開始・callbackを安全に処理し、検証済み許可メールに完全一致するときだけ管理sessionを発行する。
 
 **関連要件:** REQ-026、REQ-027、BR-001、BR-015、NFR-001
@@ -77,6 +85,8 @@
 - `handler`は`usecase`の結果をHTTP契約へ変換するだけであり、Google検証・許可メール照合・保護記録操作を直接実行しない。
 
 ## TASK-001-05 管理session・CSRF・共通アクセスガードを実装する
+
+<!-- acceptance-owner: AC-TASK-001-05 -->
 
 **目的:** 後続Featureの管理読取り・状態変更を有効sessionだけに限定し、状態変更をCSRFから保護する。
 
@@ -94,6 +104,8 @@
 
 ## TASK-001-06 管理認証画面の状態と操作を実装する
 
+<!-- acceptance-owner: AC-TASK-001-06 -->
+
 **目的:** 管理者が安全にログイン、認証状態の確認、再試行、logoutを行えるようにする。
 
 **関連要件:** REQ-026、REQ-027、BR-015、NFR-001、NFR-003
@@ -109,6 +121,8 @@
 - 許可メール、OAuth値、CSRF token、cookie値、Secret、内部障害詳細を画面・URL・永続ブラウザ保存・通知へ出さない。
 
 ## TASK-001-07 認証契約と構造境界の検証を自動化する
+
+<!-- acceptance-owner: AC-TASK-001-07 -->
 
 **目的:** 分離後のBackend／Frontend境界を含む、認可・セキュリティ・DB・HTTP・画面契約の回帰を検出する。
 

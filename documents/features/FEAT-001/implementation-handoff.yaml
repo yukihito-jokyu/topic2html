@@ -1,7 +1,8 @@
+# LEGACY SNAPSHOT. DO NOT USE AS CURRENT IMPLEMENTATION GATE.
 feature:
   id: FEAT-001
   name: 管理者本人確認と管理アクセス
-  planning_status: implementation_ready
+  planning_status: blocked_pending_current_receipts
 requirements:
   - id: REQ-026
     obligation: 事前登録済みGoogleメールアドレスだけに管理操作を許可する。

@@ -1,0 +1,13 @@
+{
+  "feature_id": "FEAT-001",
+  "schema_version": 1,
+  "tasks": [
+    {"acceptance_ids": ["AC-TASK-001-01"], "dependencies": [], "external_dependencies": [], "id": "TASK-001-01", "logical_area": "実行基盤・構造境界", "title": "Backend／Frontend分離と4層認証基盤の構造移行を行う"},
+    {"acceptance_ids": ["AC-TASK-001-02"], "dependencies": ["TASK-001-01"], "external_dependencies": [], "id": "TASK-001-02", "logical_area": "設定・外部OAuth境界", "title": "認証設定とGoogle外部境界を実装する"},
+    {"acceptance_ids": ["AC-TASK-001-03"], "dependencies": ["TASK-001-01"], "external_dependencies": [], "id": "TASK-001-03", "logical_area": "永続化・migration", "title": "管理認証の保護記録とmigrationを実装する"},
+    {"acceptance_ids": ["AC-TASK-001-04"], "dependencies": ["TASK-001-02", "TASK-001-03"], "external_dependencies": [], "id": "TASK-001-04", "logical_area": "Application・認証・外部連携", "title": "Google OAuth/OIDCによる管理session発行を実装する"},
+    {"acceptance_ids": ["AC-TASK-001-05"], "dependencies": ["TASK-001-02", "TASK-001-03"], "external_dependencies": [], "id": "TASK-001-05", "logical_area": "Application・認可・セキュリティ", "title": "管理session・CSRF・共通アクセスガードを実装する"},
+    {"acceptance_ids": ["AC-TASK-001-06"], "dependencies": ["TASK-001-01", "TASK-001-04", "TASK-001-05"], "external_dependencies": [], "id": "TASK-001-06", "logical_area": "presentation", "title": "管理認証画面の状態と操作を実装する"},
+    {"acceptance_ids": ["AC-TASK-001-07"], "dependencies": ["TASK-001-01", "TASK-001-02", "TASK-001-03", "TASK-001-04", "TASK-001-05", "TASK-001-06"], "external_dependencies": [], "id": "TASK-001-07", "logical_area": "testing / verification", "title": "認証契約と構造境界の検証を自動化する"}
+  ]
+}

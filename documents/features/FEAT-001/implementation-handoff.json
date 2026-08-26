@@ -1,0 +1,146 @@
+{
+  "feature_id": "FEAT-001",
+  "global_upstream_digests": {
+    "documents/design/architecture.md": "sha256:059ea94e73ceb9cdd9f7078d7ac23d284b43486eb953b90b2aed862c39c1be2f",
+    "documents/design/cross-cutting-concerns.md": "sha256:f0c91cb31b7f4b000d67d919e8b0f95c1d7210ab98840f7931ea1b2820e98be3",
+    "documents/design/data-ownership.md": "sha256:d4032267b71099e0de5ae8996441edd4fd1463fec04e3422a73f1302a8ad23ce",
+    "documents/design/decisions/DEC-ARCH-001.md": "sha256:bb12f3e2acdebfc92ec4b7ed35db4be1ffe2998b2f4b3d40568a6d8828fe5a58",
+    "documents/design/decisions/DEC-ARCH-002.md": "sha256:cfe51eb571daa3f806ad5eda927a9bbe09306102a4f519714ee78273abd10f9f",
+    "documents/design/decisions/DEC-ARCH-003.md": "sha256:d23f17acd2287f7a7f617bbc5de6de3f35ebf25bcd8554555bbc9d54b98994af",
+    "documents/design/domain-boundaries.md": "sha256:623efbe418c09dd68fad6642c5ee4d6525890104d6579870386a3401d14be8ff",
+    "documents/design/technology-constraints.md": "sha256:b58bdbfdb384008500aa264eb0f87a8f0e729e894127eb1c62e15d7a6181824d",
+    "documents/planning/backlog.md": "sha256:f98a61e1b98797fa27f1d4272e72d2849da5624d5645aaf8bb47f9d457eb91d5",
+    "documents/planning/feature-dependencies.md": "sha256:fdf60f829b3cd3edbe68511ac882d78346bdf860143e8d26d6e964bfe1111ee9",
+    "documents/planning/feature-map.md": "sha256:0fd2213a9fcee73f367684ab5fca90d94ee9174ff283ab0496042eba332460ac",
+    "documents/planning/traceability.md": "sha256:a1e917723ff34d8e63d21715e84bb51bd7c2cfdd5d634ae0e17fb0c13adbdee6",
+    "documents/requirements/business-rules.md": "sha256:606f4274f2c2e0cef4f04a7f40e90d54e6ff1cda02b6ca65d4e0b6bfff4bd28c",
+    "documents/requirements/constraints.md": "sha256:b231bfd4c9cb9bffcf93282c79c37c0270815b1b5f0ad333c01f663cc24fdc87",
+    "documents/requirements/nonfunctional-requirements.md": "sha256:e0743b2ea0d2eded01a8997fa05cb1f07541bb161086b25dc752896369145c10",
+    "documents/requirements/requirements.md": "sha256:7905748b691e2222d0e9435e76ac86056fc396727cc7d341f090cd82753aaf10",
+    "documents/requirements/system-context.md": "sha256:f255e0b32d63c6cd7a24262163ec21e7e33427e045d16259a82efcaf0f817c46",
+    "documents/requirements/unresolved-issues.md": "sha256:c96bbb3560b12cf28ee9d1516c781fb0aa65f5feb31d2b76a6c594eec56ef3b6"
+  },
+  "schema_version": 1,
+  "source_digest": "sha256:2d88899209199a7d379a3b5fb6f92e0e459582f8dc043f8b86cee60d63b5fd30",
+  "source_path": "documents/features/FEAT-001/tasks.manifest.json",
+  "tasks": [
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-01"
+      ],
+      "dependencies": [],
+      "external_dependencies": [],
+      "id": "TASK-001-01",
+      "logical_area": "実行基盤・構造境界",
+      "title": "Backend／Frontend分離と4層認証基盤の構造移行を行う"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-02"
+      ],
+      "dependencies": [
+        "TASK-001-01"
+      ],
+      "external_dependencies": [],
+      "id": "TASK-001-02",
+      "logical_area": "設定・外部OAuth境界",
+      "title": "認証設定とGoogle外部境界を実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-03"
+      ],
+      "dependencies": [
+        "TASK-001-01"
+      ],
+      "external_dependencies": [],
+      "id": "TASK-001-03",
+      "logical_area": "永続化・migration",
+      "title": "管理認証の保護記録とmigrationを実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-04"
+      ],
+      "dependencies": [
+        "TASK-001-02",
+        "TASK-001-03"
+      ],
+      "external_dependencies": [],
+      "id": "TASK-001-04",
+      "logical_area": "Application・認証・外部連携",
+      "title": "Google OAuth/OIDCによる管理session発行を実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-05"
+      ],
+      "dependencies": [
+        "TASK-001-02",
+        "TASK-001-03"
+      ],
+      "external_dependencies": [],
+      "id": "TASK-001-05",
+      "logical_area": "Application・認可・セキュリティ",
+      "title": "管理session・CSRF・共通アクセスガードを実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-06"
+      ],
+      "dependencies": [
+        "TASK-001-01",
+        "TASK-001-04",
+        "TASK-001-05"
+      ],
+      "external_dependencies": [],
+      "id": "TASK-001-06",
+      "logical_area": "presentation",
+      "title": "管理認証画面の状態と操作を実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-001-07"
+      ],
+      "dependencies": [
+        "TASK-001-01",
+        "TASK-001-02",
+        "TASK-001-03",
+        "TASK-001-04",
+        "TASK-001-05",
+        "TASK-001-06"
+      ],
+      "external_dependencies": [],
+      "id": "TASK-001-07",
+      "logical_area": "testing / verification",
+      "title": "認証契約と構造境界の検証を自動化する"
+    }
+  ],
+  "upstream_digests": {
+    "documents/features/FEAT-001/decisions/DEC-FEAT-001.md": "sha256:5f7deeda3ccf6ebb7b271a5850cdc31d574f05f5b523623d0d2c4d495a2a0841",
+    "documents/features/FEAT-001/decisions/DEC-FEAT-002.md": "sha256:4bc79aea1db62bd238c84744c9aeafedc7513a3bdf7e58feff5b0edcf7b2cf14",
+    "documents/features/FEAT-001/decisions/DEC-FEAT-003.md": "sha256:0a18ccadec00b08505b0cf30df50f05ab43bbb91722b700718d18aabbfb91fcc",
+    "documents/features/FEAT-001/decisions/DEC-FEAT-004.md": "sha256:433b39fbd7cddac93ae5dba04a3f5c8a4879218a62bdbfd62cac134a4ad52491",
+    "documents/features/FEAT-001/design-review.md": "sha256:badc4694c652c391abe9ef7a6ce1c6c9d5939997b677997f6eb1f0d20eb83359",
+    "documents/features/FEAT-001/design.md": "sha256:900d0aede4cd4149f29aea8b5974f961304ba6ae715d8279a6df301966efe16e",
+    "documents/features/FEAT-001/design/architecture-boundaries.md": "sha256:459b013ca055cd9b87f9cb20b0cdf017e76fe3aff97e3b2568851f47415210df",
+    "documents/features/FEAT-001/design/database-schema.md": "sha256:dd55ba908a68421bb02a1d2d74adf74a6e95560f83d6b4e8f970ca31f919b05b",
+    "documents/features/FEAT-001/design/http-contract.md": "sha256:889c17c50f9a6cc239d4bccc2cde6d0bd0ff0b84b0e551d1f8c2d73d869f1e7f",
+    "documents/features/FEAT-001/design/index.md": "sha256:1a174cb9c808f879d7931b6bbe5096a0c1f5f77f7db8a4d91b90932889eb384f",
+    "documents/features/FEAT-001/design/operations/admin-logout.md": "sha256:9ed28c0dc09fd2bf085a68e7cd2781f4956e363d14a3210564b347a92dd33096",
+    "documents/features/FEAT-001/design/operations/admin-mutation-guard.md": "sha256:91cc8bc4cb5ed76348968c2c00965fc257890fe1c86fe2d5a22fb8f54eef35a7",
+    "documents/features/FEAT-001/design/operations/admin-read-guard.md": "sha256:d7458c0cab92c1c0b8cead14013611c463a060b55f58ce10181e2f3e3f47cbe9",
+    "documents/features/FEAT-001/design/operations/admin-session-bootstrap.md": "sha256:97fe2f3cd57b4343c132b32660c447a76c60431ec91d506e5b39631371d991e6",
+    "documents/features/FEAT-001/design/operations/oauth-callback.md": "sha256:77afe47074cb85ebbcb2ae5b814785040f869672307263f2ad69d1ec9e7e40bd",
+    "documents/features/FEAT-001/design/operations/oauth-start.md": "sha256:127ffb210d24d1360a4dc169eded2eca3d11e15a80d0d02664576f43d15924b9",
+    "documents/features/FEAT-001/design/runtime-configuration.md": "sha256:84fa7d0c8f2b0a8fe22fb33d6f026d19b43c1d5d02dc9c932ab3418aea82ae6f",
+    "documents/features/FEAT-001/design/screen-specification.md": "sha256:5ba925f3525de89c1290e12472d1224633c225cc3f1a8a9ad8c16b1b8262fba6",
+    "documents/features/FEAT-001/design/session-contract.md": "sha256:89b8f6bd80b63d717b14154b071c01fa2229c8b16888d4ed7a5eacaff980c4e2",
+    "documents/features/FEAT-001/design/test-strategy.md": "sha256:bfc95f12b8a94e7938d90903e59d3452b93392dc3be47c0cd3c4eea62bfcaf47",
+    "documents/features/FEAT-001/design/use-cases/admin-login-and-management.md": "sha256:7179afc470bd9296b64f96852ae7acef2c99a017c3a02d8c2f072e6c51c28117",
+    "documents/features/FEAT-001/implementation-readiness-review.md": "sha256:ae6c1d1b87cfd259b84683a61e09dfe34161db2d2b8e80227d9ff470eb4ac5c6",
+    "documents/features/FEAT-001/requirements.md": "sha256:cb1cc20d68c5c844492ea850a350d5a1d60f4b30bf26dd3ff2fd046d8fb78d9e",
+    "documents/features/FEAT-001/tasks.manifest.json": "sha256:2d88899209199a7d379a3b5fb6f92e0e459582f8dc043f8b86cee60d63b5fd30",
+    "documents/features/FEAT-001/tasks.md": "sha256:c0a5d0b19e3d225cc3d648c50d4ce6c7aba151c5bac4ee49cac6fb32d41e2891"
+  }
+}
