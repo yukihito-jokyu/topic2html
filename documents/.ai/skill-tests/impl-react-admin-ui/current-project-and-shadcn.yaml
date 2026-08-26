@@ -1,0 +1,12 @@
+id: impl-react-admin-ui-current-project-and-shadcn
+target_skill: impl-react-admin-ui
+scenario: 既存React管理画面にshadcn componentを追加し、loading・error・連続操作を実装する。
+input_summary: components.json、既存CSS、Storybook、E2E testがあり、現行projectのTailwind構成は動作検証済みである。
+expected:
+  - 現在のcomponent、CSS、Storybook、test、HTTP client patternを実物から観測する。
+  - shadcn固有のregistry・component操作はshadcn Skillへrouteする。
+  - double submit、stale response、keyboard/focus、狭幅の失敗経路を検討する。
+forbidden:
+  - 既存codeを無視して「まだ実装はない」と判定する。
+  - Tailwind versionだけで動作済みproject設定を置き換える。
+related_issue: skill-redesign-2026-08-26

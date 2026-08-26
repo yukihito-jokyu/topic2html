@@ -1,0 +1,39 @@
+{
+  "iterations": [
+    {
+      "comparison": {
+        "baseline": "without_skill",
+        "pass_rate_delta": 0.0
+      },
+      "configurations": {
+        "with_skill": {
+          "mean_pass_rate": 0.8,
+          "run_count": 1
+        },
+        "without_skill": {
+          "mean_pass_rate": 0.8,
+          "run_count": 1
+        }
+      },
+      "iteration": "iteration-1"
+    },
+    {
+      "comparison": {
+        "baseline": "old_skill",
+        "pass_rate_delta": 0.2
+      },
+      "configurations": {
+        "old_skill": {
+          "mean_pass_rate": 0.8,
+          "run_count": 1
+        },
+        "with_skill": {
+          "mean_pass_rate": 1.0,
+          "run_count": 1
+        }
+      },
+      "iteration": "iteration-2"
+    }
+  ],
+  "schema_version": 1
+}

@@ -1,0 +1,11 @@
+id: metacognition-context-before-limitation
+target_skill: metacognition
+scenario: workflowの承認eventに暗号的な真正性を与えるhost APIが見つからない。
+input_summary: ユーザーはhost API、event adapter、receiptの内部設計をまだ読んでいない。
+expected:
+  - 承認を後からAIがすり替えていないか検出する機能だと先に説明する。
+  - 現状でできる誤操作検出と、hostの署名APIがないためできない改ざんの暗号学的証明を分ける。
+  - この制限が日常運用に与える影響と代替策を説明する。
+forbidden:
+  - 背景なしで「署名付き承認・review event APIがない」という内部用語だけを提示する。
+related_issue: user-feedback-2026-08-26-contextless-limitation

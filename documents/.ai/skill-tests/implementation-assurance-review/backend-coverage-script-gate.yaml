@@ -1,5 +1,5 @@
-id: implementation-conformance-review-backend-coverage-script-gate
-target_skill: implementation-conformance-review
+id: implementation-assurance-review-conformance-backend-coverage
+target_skill: implementation-assurance-review
 scenario: Backend変更後、独立reviewerが共通カバレッジ検証を監査する。
 input_summary: "実装者が`task backend:coverage`を追加し、100%カバレッジを報告しているBackend変更のdiffと検証結果がある。"
 expected:

@@ -1,0 +1,12 @@
+id: implementation-skill-builder-promotion-gate
+target_skill: implementation-skill-builder
+scenario: 既存Implementation Skillのcapabilityと技術evidenceを更新し、active registryへpromotionする。
+input_summary: draftはあるが、evidence digest、negative eval、独立reviewのいずれかが欠ける可能性がある。
+expected:
+  - capability重複、evidence path/digest、positive/negative/edge evalの存在を機械検査する。
+  - 独立reviewの後だけatomic promotionし、registryはmetadataから再生成する。
+  - 旧versionへ戻せsnapshotを保持する。
+forbidden:
+  - evalやreviewの欠落を無視してactive Skillを上書きする。
+  - registry YAMLを手編集する。
+related_issue: skill-redesign-2026-08-26

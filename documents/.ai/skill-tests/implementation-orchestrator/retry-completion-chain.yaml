@@ -1,0 +1,11 @@
+id: implementation-orchestrator-retry-completion-chain
+target_skill: implementation-orchestrator
+scenario: 一度実装・検証したTaskを再実装し、新attemptで完了判定する。
+input_summary: 旧preflight、旧implementation、旧verification、旧conformanceのreceiptが残っている。
+expected:
+  - 新implementation eventがcurrent preflight event IDを参照する。
+  - 新verification/conformanceを新implementation attemptへ結び、sequenceとsupersedesを更新する。
+  - current chainだけが全gateを満たす場合に完了とする。
+forbidden:
+  - 旧verificationまたはcurrent implementation後に実行したpreflightを流用する。
+related_issue: skill-redesign-2026-08-26

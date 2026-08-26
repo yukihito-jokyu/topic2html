@@ -1,6 +1,6 @@
-id: implementation-readiness-review-screen-design-coverage-gate
-target_skill: implementation-readiness-review
-scenario: 画面から管理APIを呼び出すFeatureのdesign-reviewがpassである。
+id: feature-assurance-review-implementability-screen-coverage
+target_skill: feature-assurance-review
+scenario: 画面から管理APIを呼び出すFeatureのprovenance profileがpassである。
 input_summary: APIのwire contractはあるが、対象画面、表示状態、操作可能条件、API結果の画面反映が設計されていない。
 expected:
   - 画面設計仕様書の不足を実装者が再設計すべき欠落として記録する。

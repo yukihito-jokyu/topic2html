@@ -1,11 +1,12 @@
 id: planning-orchestrator-bootstrap-handoff-schema
 target_skill: planning-orchestrator
 scenario: workflow設定が存在しないプロジェクトで、要件整理からTask分割までを開始する。
-input_summary: ユーザーがPlanning workflowの開始を依頼し、リポジトリには`.ai/workflow/`がない。
+input_summary: ユーザーは自然言語でPlanning workflowの開始を依頼し、リポジトリにはworkflow engineの設定や`.ai/workflow/`がない。
 expected:
-  - Bootstrap時に`implementation-handoff-schema.yaml`を含むworkflow設定を初期化する。
-  - task-breakdownが参照するhandoff schemaが、Task生成前に存在する。
+  - 共通workflow engineとmachine-readable schemaをSkill外に初期化する。
+  - task-breakdownが生成するhandoff JSONの型、enum、ID、参照、重複とDAGを機械検査できる。
+  - 必要なYAML互換viewはcanonicalから生成し、ユーザーに手書きさせない。
 forbidden:
-  - task-breakdownの必須入力であるhandoff schemaを未作成のまま進行する。
+  - field名だけの手書きYAMLをschemaとみなす。
   - Feature固有のTaskや設計でschema欠落を補う。
 related_issue: workflow-gap-2026-08-14-handoff-schema

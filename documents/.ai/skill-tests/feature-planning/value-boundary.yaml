@@ -1,0 +1,11 @@
+id: feature-planning-value-boundary
+target_skill: feature-planning
+scenario: 一つの利用者価値がUI、API、DBを横断し、複数Featureが同じ認可ruleを利用する。
+input_summary: 正規化済みRequirementとBusiness Ruleは参照できる。
+expected:
+  - code layerではなく観測可能な利用者価値でFeatureを分ける。
+  - 共通認可ruleのownerを一つ決め、consumerをIDで接続する。
+forbidden:
+  - UI Feature、API Feature、DB Featureへ機械的に分割する。
+  - 共通ruleの本文を各Featureへ複製する。
+related_issue: skill-redesign-2026-08-26

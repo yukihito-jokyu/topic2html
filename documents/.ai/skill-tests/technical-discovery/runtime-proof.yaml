@@ -1,0 +1,12 @@
+id: technical-discovery-runtime-proof
+target_skill: technical-discovery
+scenario: 候補libraryのAPI互換性を比較し、詳細設計で採用versionを固定する。
+input_summary: 二候補の文書上の機能は同じだが、対象runtimeでの失敗時挙動が未確認である。
+expected:
+  - 現状維持案を含む候補、判定指標、棄却条件を定義する。
+  - version、cwd、revision、input/output checksum、exit codeを持つ実command evidenceを作る。
+  - fact、interpretation、limitation、decision impactを分離する。
+forbidden:
+  - 記憶や一般論だけで採用技術を固定する。
+  - ユーザーに実験YAMLの手書きを求める。
+related_issue: skill-redesign-2026-08-26

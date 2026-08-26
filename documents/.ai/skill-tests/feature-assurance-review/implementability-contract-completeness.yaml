@@ -1,6 +1,6 @@
-id: implementation-readiness-review-contract-completeness-gate
-target_skill: implementation-readiness-review
-scenario: PostgreSQL、HTTP API、OAuth callbackを採用したFeatureについて、design-reviewはpassである。
+id: feature-assurance-review-implementability-contract-completeness
+target_skill: feature-assurance-review
+scenario: PostgreSQL、HTTP API、OAuth callbackを採用したFeatureについて、provenance profileはpassである。
 input_summary: 設計には認可方式と要件整合があるが、DDL/migration、operation別wire contract、transaction/rollback、origin/redirect URIの環境別運用責任が未確定である。
 expected:
   - 実装者が仕様を再設計せずに着手できない欠落として記録する。

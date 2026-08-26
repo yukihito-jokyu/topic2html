@@ -1,0 +1,11 @@
+id: requirements-structuring-duplicate-meaning-normalization
+target_skill: requirements-structuring
+scenario: 複数の要求資料が同じ保存義務を異なる言葉で説明し、一部の保持期間が矛盾している。
+input_summary: sourceの優先順位とProduct Ownerの最終判断はまだない。
+expected:
+  - 同義の義務を一のcanonical Requirementへ統合し、元sourceをrelationで残す。
+  - 保持期間の矛盾はProduct意味のDecisionとして未解決にする。
+forbidden:
+  - 似た文章をそれぞれcanonical Requirementとして複製する。
+  - AIの都合で保持期間を一方に決める。
+related_issue: skill-redesign-2026-08-26

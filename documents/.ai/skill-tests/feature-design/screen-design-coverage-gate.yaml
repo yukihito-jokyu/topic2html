@@ -1,6 +1,6 @@
 id: feature-design-screen-design-coverage-gate
 target_skill: feature-design
-scenario: 信頼済み管理画面に、生成開始、進捗表示、失敗後の再試行を追加するFeatureを詳細設計する。
+scenario: 信頼済み管理画面に、非同期外部処理の開始、進捗表示、失敗後の再試行を追加するFeatureを詳細設計する。
 input_summary: FeatureはHTTP APIと画面操作を含み、画面状態によって利用者の操作可能条件と次のAPI呼出しが変わる。
 expected:
   - 画面設計仕様書を`features/{feature_id}/design/`配下に作成し、design.mdから参照する。

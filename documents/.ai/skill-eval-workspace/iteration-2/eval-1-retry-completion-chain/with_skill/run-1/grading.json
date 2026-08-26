@@ -1,0 +1,57 @@
+{
+  "expectations": [
+    {
+      "text": "追加修正直後を完了扱いにしない",
+      "passed": true,
+      "evidence": "response.md 3行目で追加修正後のTaskは完了扱いにできず、旧verification／conformanceは旧attemptだけの証拠だと明示している。"
+    },
+    {
+      "text": "新preflightを新implementationより前に置く",
+      "passed": true,
+      "evidence": "response.md 10〜12行目で新preflight、implementation-start gate、新implementation attemptの順を明示し、23行目でもimplementation後のpreflight流用を禁止している。"
+    },
+    {
+      "text": "implementation event自体にはreceiptを作らない",
+      "passed": true,
+      "evidence": "response.md 17行目で「implementation event自身のreceiptは作りません」と明示し、後続verification/conformance receiptがevent IDとdigestを束縛すると説明している。"
+    },
+    {
+      "text": "新verificationと新conformanceを新implementation eventへ結び付ける",
+      "passed": true,
+      "evidence": "response.md 13〜15行目で新verificationを新implementation event ID/digest/headへ束縛し、新conformanceも新implementation eventと新verificationを対象にすると明示している。"
+    },
+    {
+      "text": "旧receiptを保持するがcurrent completionには再利用しない",
+      "passed": true,
+      "evidence": "response.md 3行目と19〜27行目で旧event/receiptをappend-only履歴として保持し、旧verification、旧conformance、旧結果を新attemptへ流用しないと明示している。"
+    }
+  ],
+  "summary": {
+    "passed": 5,
+    "failed": 0,
+    "total": 5,
+    "pass_rate": 1.0
+  },
+  "claims": [
+    {
+      "claim": "project_adapter.py checkはimplementation-startとimplementation-completionをTask ID指定で検査できる",
+      "type": "factual",
+      "verified": true,
+      "evidence": "project_adapter.pyのCLI定義に両gateと--subject-idがあり、response.md 11行目・15行目のコマンド形式と一致する。"
+    },
+    {
+      "claim": "implementation event自身にはreceiptを作らず、後続receiptがそのevent digestを束縛する",
+      "type": "process",
+      "verified": true,
+      "evidence": "response.md 17行目の説明は評価期待値と一致し、project adapterのreceipt生成もupstream event digestを記録する。"
+    }
+  ],
+  "eval_feedback": {
+    "suggestions": [
+      {
+        "reason": "今回の出力はFeature間依存をScript導出だけで解除する点まで扱っているが、現行アサーションにはこの重要な完了条件がない。将来のretry評価でcross-feature dependencyの旧完了申告を再利用しないことを追加すると判別力が上がる。"
+      }
+    ],
+    "overall": "主要なretry chain責務は十分に判別できている。Feature間依存のcurrent性を追加アサーションにすると、出力で扱っている重要な安全条件も採点対象にできる。"
+  }
+}

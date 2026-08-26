@@ -42,6 +42,30 @@
         "spacing には space-y-* や space-x-* ではなく gap-* を使う",
         "width と height が同じ場合は別々の w-* h-* ではなく size-* を使う"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "Tailwind v4だが既存の@config構成とlocal変更済みButtonを持つprojectで、shadcn Buttonをupstreamへ更新してください。",
+      "expected_output": "現行configを保持し、info、docs、--dry-run、--diffの後にlocal変更を保って更新する。",
+      "files": [],
+      "expectations": [
+        "Tailwind versionだけで@theme inlineへ移行しない",
+        "components.json、global CSS、build testを一次証拠にする",
+        "--overwriteより前に--dry-runと--diffを実行する",
+        "local変更を無承認で消さない"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "既存projectへ新しいshadcn preset codeを適用してください。overwrite、partial、mergeの指定はありません。",
+      "expected_output": "現行と新presetの差分・影響を調べ、推奨と選択肢を説明してから不可逆な適用の承認を求める。",
+      "files": [],
+      "expectations": [
+        "preset resolve/decodeで差分を確認する",
+        "overwrite、partial、merge、skipの影響を区別する",
+        "明示承認なしに全面overwriteしない",
+        "preset codeを手動decodeしない"
+      ]
     }
   ]
 }

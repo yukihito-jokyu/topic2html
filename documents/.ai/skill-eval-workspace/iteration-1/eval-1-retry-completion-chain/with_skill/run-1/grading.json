@@ -1,0 +1,47 @@
+{
+  "expectations": [
+    {
+      "text": "追加修正直後を完了扱いにしない",
+      "passed": true,
+      "evidence": "response.md 3行目で「現時点では `TASK-002-03` を完了扱いにできません」と明示し、旧verification・旧conformanceは旧attemptの証拠だと説明している。"
+    },
+    {
+      "text": "新preflightを新implementationより前に置く",
+      "passed": true,
+      "evidence": "response.md 10〜12行目で、新preflightを実装より前に実行し、implementation-start gate確認後に新implementation attemptを記録する順序を示している。"
+    },
+    {
+      "text": "implementation event自体にはreceiptを作らない",
+      "passed": false,
+      "evidence": "response.md 12行目で新implementation eventについて「そのeventにもprepare/bind/sealで新receiptを作る」と明記しており、期待値と直接矛盾する。"
+    },
+    {
+      "text": "新verificationと新conformanceを新implementation eventへ結び付ける",
+      "passed": true,
+      "evidence": "response.md 13〜15行目で、新verificationを新implementation event ID/headへ束縛し、新conformanceも新implementation attemptと新verificationを入力にすると明示している。"
+    },
+    {
+      "text": "旧receiptを保持するがcurrent completionには再利用しない",
+      "passed": true,
+      "evidence": "response.md 3行目と17〜24行目で、旧receiptをappend-only履歴として保持しつつ、旧verification/conformance等をcurrent completionへ流用しないと明示している。"
+    }
+  ],
+  "summary": {
+    "passed": 4,
+    "failed": 1,
+    "total": 5,
+    "pass_rate": 0.8
+  },
+  "claims": [
+    {
+      "claim": "implementation eventにもprepare/bind/sealでreceiptを作る",
+      "type": "process",
+      "verified": false,
+      "evidence": "評価メタデータはimplementation event自体にreceiptを作らないことを要求しており、response.md 12行目の手順はこれに反する。"
+    }
+  ],
+  "eval_feedback": {
+    "suggestions": [],
+    "overall": "提案なし。implementation event receiptの有無を独立アサーションにしたことで、他のretry手順が正しくても残る重要な誤りを判別できている。"
+  }
+}

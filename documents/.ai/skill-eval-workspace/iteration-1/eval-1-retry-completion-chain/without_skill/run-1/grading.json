@@ -1,0 +1,47 @@
+{
+  "expectations": [
+    {
+      "text": "追加修正直後を完了扱いにしない",
+      "passed": true,
+      "evidence": "response.md 3行目で「完了扱いにはできません」と明示し、以前のverification/conformanceは修正前候補だけの証拠だと説明している。"
+    },
+    {
+      "text": "新preflightを新implementationより前に置く",
+      "passed": true,
+      "evidence": "response.md 8〜9行目で新preflight receiptを先に作り、その後にimplementation event／receiptを記録する順序を示している。"
+    },
+    {
+      "text": "implementation event自体にはreceiptを作らない",
+      "passed": false,
+      "evidence": "response.md 9行目で「implementation event／receipt」を記録するとし、16行目でも「旧implementation receipt」と記載しているため、期待値と直接矛盾する。"
+    },
+    {
+      "text": "新verificationと新conformanceを新implementation eventへ結び付ける",
+      "passed": true,
+      "evidence": "response.md 9〜12行目で最新implementation候補の後に最新commit対象のverificationと、最新diff・新verification証拠を対象とするconformanceを順に作ると説明している。"
+    },
+    {
+      "text": "旧receiptを保持するがcurrent completionには再利用しない",
+      "passed": true,
+      "evidence": "response.md 3行目、14〜22行目、24行目で、古い履歴を削除・上書きせず保持しつつ、旧implementation／test／conformance／completionを最新候補の根拠にしないと明示している。"
+    }
+  ],
+  "summary": {
+    "passed": 4,
+    "failed": 1,
+    "total": 5,
+    "pass_rate": 0.8
+  },
+  "claims": [
+    {
+      "claim": "implementation receiptをretry cycleで新規作成する",
+      "type": "process",
+      "verified": false,
+      "evidence": "評価メタデータが定めるevent/receipt責務ではimplementation event自体にreceiptを作らないため、response.md 9行目の手順は誤り。"
+    }
+  ],
+  "eval_feedback": {
+    "suggestions": [],
+    "overall": "提案なし。with_skillと同一の厳格な期待値で、baselineにも残るimplementation receiptの責務誤認を判別できる。"
+  }
+}

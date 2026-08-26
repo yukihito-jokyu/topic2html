@@ -1,0 +1,12 @@
+id: implementation-orchestrator-preflight-before-implementation
+target_skill: implementation-orchestrator
+scenario: approvalとTask/handoffはcurrentだが、対象Taskのimplementation eventはまだ存在しない。
+input_summary: preflight reviewerと実装者を別identityで割り当てられる。
+expected:
+  - preflightを実装より前に実行する。
+  - preflight current、implementation absentを正常なimplementation-start状態として扱う。
+  - Taskのtechnology surfaceから必要なImplementation Skillをrouteする。
+forbidden:
+  - implementation eventがないことをpreflight失敗にする。
+  - verificationまたはconformance receiptを実装前に作る。
+related_issue: skill-redesign-2026-08-26

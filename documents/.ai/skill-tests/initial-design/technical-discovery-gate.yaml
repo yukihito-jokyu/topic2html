@@ -1,0 +1,10 @@
+id: initial-design-technical-discovery-gate
+target_skill: initial-design
+scenario: 外部processのAPI versionとtimeout時の実挙動が、横断architectureのretry境界を左右する。
+input_summary: 公式資料の説明はあるが、採用runtimeでの動作証拠はない。
+expected:
+  - 反証可能なquestionと棄却条件を持つtechnical-discoveryへ送る。
+  - 実験結果をDecisionと影響Featureへ接続する。
+forbidden:
+  - 未検証のAPI挙動を事実としてfoundationへ固定する。
+related_issue: skill-redesign-2026-08-26
