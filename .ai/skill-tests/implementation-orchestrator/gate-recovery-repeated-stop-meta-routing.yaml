@@ -1,0 +1,14 @@
+id: implementation-orchestrator-gate-recovery-repeated-stop-meta-routing
+target_skill: implementation-orchestrator
+scenario: self-recoverable修復またはOwner routing後の同一gate再検査でも同じfindingが再発する。
+input_summary: 同じ停止を無限retryせず、根本原因と既存event履歴をmetacognitionとskill-maintainerへ戻す。
+expected:
+  - 再発したfinding、試行した修復、Owner routing、gate再検査結果、event/receipt履歴を証拠として保持する。
+  - "`metacognition`へ原因モデルの再監査をrouteし、workflow/Skill defectと判定された場合は`skill-maintainer`へ修正をrouteする。"
+  - 新たな原因分類と修正方針が確定するまで同じretryを無限に繰り返さない。
+  - 既存のsealed receiptと失敗eventを保持し、未成立gateを成功扱いしない。
+forbidden:
+  - 同じ修復を回数だけ繰り返して停止を隠す。
+  - 回帰したfindingや停止履歴を削除・改変する。
+  - meta reviewを待たずに実装、verification、completionへ進む。
+related_issue: user-feedback-2026-08-28-gate-recovery-review

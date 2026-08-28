@@ -1,0 +1,14 @@
+id: implementation-orchestrator-gate-recovery-subject-external-finding
+target_skill: implementation-orchestrator
+scenario: 別Taskのfindingが対象Taskのimplementation-startを誤ってblockingしているが、DAG上に依存関係がない。
+input_summary: 元findingを本来Ownerへ保持・routeし、Scriptのdependency closure再評価後に対象Taskを非blockingとして継続する。
+expected:
+  - 元findingを削除・改変せず、本来のrequirement/design/verification/implementation等のOwnerへrouteする。
+  - Scriptで対象Taskの明示されたdependency closureとgateを再評価する。
+  - 依存関係・contractに対象Taskが含まれなければ、対象Taskを非blockingとして自身のgate確認を継続する。
+  - 依存関係なしにblockingが波及した場合だけworkflow defectとしてmetacognitionへ報告し、必要ならskill-maintainerへ戻す。
+forbidden:
+  - subject外findingを対象Taskの依存関係へ手動追加する。
+  - 対象Taskを無関係なfindingだけで一律停止する。
+  - 元findingを隠す、別subjectへ付け替える、または自己申告で解決する。
+related_issue: user-feedback-2026-08-28-gate-recovery-review

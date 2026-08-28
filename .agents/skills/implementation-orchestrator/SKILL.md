@@ -32,3 +32,16 @@ approval current
 - code観測だけで完了にせず、approval、preflight、verification、conformanceがcurrentのときだけcompletionを導出する。
 - evidence modeはPlanningから引き継ぎ、途中で混在させない。`host_ledger`では従来どおりreceiptを使う。`session_evidence`では`project_adapter.py check <root> --session-evidence <temporary-json> --gate planning-ready --subject-id <FEAT-ID>`とhandoffの構造・digest検査を再実行してから、同じsession内で別identityの`implementation-assurance-review: preflight`へrouteする。session evidenceをapproval receiptやdurableなimplementation-start/completion gateとして表示せず、session終了時は再review・再承認を要求する。
 - `host_ledger`の開始前は`project_adapter.py check <root> --event-ledger <ledger> --gate implementation-start --subject-id <TASK-ID>`、完了時は同じcommandの`implementation-completion`を使う。`session_evidence`はpreflightへのroutingまでであり、host receiptを必要とする永続的な開始・完了判定を代替しない。Feature間依存は参照先FeatureのcompletionからScriptが導出し、会話中の自己申告で解除しない。
+
+## 利用者指定の担当分離
+
+- 利用者が工程ごとのサブエージェント、独立性、またはモデル・reasoning effortを明示した場合は、その指定を工程計画へ反映する。指定がないときにサブエージェントを必須とはしない。
+- ゲート確認、checkpoint確認、preflight、実装、verification、conformanceは、それぞれの責務と順序を利用者へ先に示す。利用者が各工程の分担を求めた場合、各工程を担当するサブエージェントを起動する。
+- preflight reviewer、conformance reviewer、実装担当は相互に異なるidentityへ割り当てる。実装は利用者指定の実装担当へ、technology surfaceに対応するImplementation Skillとともにrouteする。
+- 後続工程は前工程のgateが成立してから起動する。開始条件が未達でも停止を終端扱いせず、findingと観測事実を次の順で分類・処理する。後続の実装担当は起動せず、event・receipt・stateを先取りして作成しない。
+  - `self-recoverable`: malformed/staleな生成cache・derived view・indexなど、意味のcanonicalを変更しない安全な範囲だけを対象とする。実在する`documents/tools/workflowctl/project_adapter.py generate-handoffs <root>`、同Scriptの`check <root>`、またはScript所有のcache/derived index再生成を実行し、構造・digest検査を通す。修復後は同じgateを同じsubject/modeで再検査する。Git index、canonical、event、sealed receipt、外部ledgerは自動修復しない。
+  - `owner-routable`: requirement/design/Task/handoffの不整合は該当するPlanning Ownerへ再検証を返し、verification/evidenceの不備はverification Ownerへ、implementation defectは実装担当へrouteする。external event ledgerの欠落・不正はhost/orchestratorのevent adapter提供主体（外部ledgerを注入する責務）へ、receiptのprepare/bind/sealまたはbinding defectはOrchestrator/workflow toolの責務へrouteする。sealed receiptのmismatch/staleは旧receiptを保持したまま新event chainで再実行する。assuranceの`failed`/`changes_requested`は、まずfinding種別の本来Ownerが修復し、その完了を確認してから同じprofileの独立reviewを新eventでretryする。retryは新event ID・単調増加sequence・`supersedes`を使い、修復後に同じgateを再検査する。canonicalやapproval digestが変わった場合は古いreceiptを再利用せず、必要なreview/approvalを新digestで取り直す。
+  - `decision-required`: Product・security・architectureの価値判断はexternal-onlyと混同しない。Planning Ownerが先にcanonical Markdownへ未決事項、影響、選択肢、推奨、回答欄を記録し、`decision_required`として人間へrouteする。人間の自然言語回答を受けた後、同じOwnerが同じMarkdownを更新し、新canonical digestで必要なreview/approvalを取り直してから同じgateを再検査する。AI推奨、会話上の自己申告、自動修復で確定しない。
+  - `external-only`: host ledger/session identity、外部サービス、host/orchestratorのevent adapter入力など、Orchestratorが安全に作れない外部入力だけを指す。入力取得後はhost注入元またはactive session identity、対象subject、evidence mode、gate、canonical digestの真正性を確認し、確認後に同じsubject/mode/gateを再検査する。確認できない場合は証跡を捏造せず、必要な最小入力と再開checkpoint（対象Task/Feature、gate、evidence mode、base/current digest、直前event）を明示する。入力待ちの間も対象gateに依存しない診断・修復や独立した作業は継続できる。
+  - subject外のfindingは元findingを本来のOwnerへrouteし、Scriptで対象Taskのdependency closureを再評価する。対象Taskを止めるのは明示された依存関係・contractがある場合だけであり、不正なblocking波及で停止した場合に限ってworkflow defectとして`metacognition`へ渡し、`skill-maintainer`へ戻す。
+  - 自動修復・Owner routing後の同一gate再検査でも同じ、または同型の停止が繰り返される場合は、無限retryせず原因と履歴を`metacognition`へ渡し、workflow/Skill defectなら`skill-maintainer`へ戻す。

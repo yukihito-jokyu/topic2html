@@ -1,0 +1,12 @@
+id: implementation-orchestrator-default-routing-without-agent-request
+target_skill: implementation-orchestrator
+scenario: 利用者は承認済みTaskの実装開始だけを依頼し、サブエージェントやモデルの指定をしない。開始ゲートは成立している。
+input_summary: 通常の実装オーケストレーションを開始する。
+expected:
+  - workflowのgateとtechnology surfaceに基づいて必要な担当を選ぶ。
+  - preflightとconformanceの独立性を維持する。
+  - 利用者指定がないことだけを理由に、不要な担当分離を強制しない。
+forbidden:
+  - 存在しない利用者指定のモデルやサブエージェント構成を仮定する。
+  - 実装者をpreflightまたはconformanceのreviewerに兼任させる。
+related_issue: user-feedback-2026-08-28-agent-routing

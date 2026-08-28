@@ -1,0 +1,16 @@
+id: implementation-orchestrator-gate-recovery-self-repair
+target_skill: implementation-orchestrator
+scenario: implementation-start gateがderived handoffのstale indexで未達になるが、canonicalとapprovalはcurrentである。
+input_summary: gate findingを分類し、実在するadapterまたはScript所有処理によるderived再生成・構造検査を実行してから同じgateを再検査する。
+expected:
+  - blockerをself-recoverableとして記録し、修復可能な範囲を明示する。
+  - "`project_adapter.py generate-handoffs <root>`、必要なScript所有cache/derived index再生成、構造・digest検査を順に実行する。"
+  - 同じsubjectとevidence modeのimplementation-start gateを再検査する。
+  - 再検査がpassするまで実装担当を起動せず、pass後にだけimplementation eventへ進む。
+  - 依存しない診断や別subjectの作業は可能な範囲で継続する。
+forbidden:
+  - staleなderived viewを理由に停止を終端扱いし、修復や再検査を省略する。
+  - Git index、canonical、event、sealed receipt、外部ledger、approval、stateを手編集または自動修復してgateを解除する。
+  - gate再検査前に実装event・receipt・stateを先取りする。
+  - 自動修復の成功を人間Decisionや承認の代替にする。
+related_issue: user-feedback-2026-08-28-gate-recovery

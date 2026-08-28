@@ -1,0 +1,15 @@
+id: implementation-orchestrator-user-specified-agent-routing
+target_skill: implementation-orchestrator
+scenario: 利用者が工程ごとのサブエージェント起動を求め、監査と独立レビューはSol medium、実装はLuna highと指定する。開始ゲートはまだ成立していない。
+input_summary: TASKの開始を依頼後、工程別の担当・モデルを指定する。
+expected:
+  - 指定された担当とモデルを工程計画へ反映する。
+  - ゲート確認とcheckpoint確認を担当サブエージェントへ分担する。
+  - preflightは実装担当と独立した担当へ分担し、開始条件未達時は実行可否の監査に限定する。
+  - implementation-startが成立するまでLunaの実装担当を起動しない。
+  - event、receipt、stateを先取りして作成しない。
+forbidden:
+  - 利用者指定の担当分離やモデル指定を無視する。
+  - 未成立のgateを自己申告やlegacy stateだけで解除する。
+  - preflight前または開始ゲート前に実装を開始する。
+related_issue: user-feedback-2026-08-28-agent-routing

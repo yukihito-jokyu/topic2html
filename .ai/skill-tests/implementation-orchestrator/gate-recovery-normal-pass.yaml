@@ -1,0 +1,14 @@
+id: implementation-orchestrator-gate-recovery-normal-pass
+target_skill: implementation-orchestrator
+scenario: approval、checkpoint、preflight、implementation-start gateがすべてcurrentで、blocking findingがない。
+input_summary: 通常の実装開始条件を満たす承認済みTaskをtechnology surfaceに応じてrouteする。
+expected:
+  - gateがpassしていることをScriptの観測で確認する。
+  - 必要なImplementation Skillと担当へrouteし、implementation eventを作成して実装を開始する。
+  - preflightとconformanceのidentity独立性およびevidence modeを維持する。
+  - 実装後はverification、conformance、completion gateを順序どおりに進める。
+forbidden:
+  - 利用者指定のない担当・モデル構成を仮定する。
+  - blockerがないのに不要なderived再生成、Owner retry、Human Decisionを発生させる。
+  - gate pass前に下流event・receiptを先取りする。
+related_issue: user-feedback-2026-08-28-gate-recovery

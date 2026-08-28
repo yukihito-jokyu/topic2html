@@ -1,0 +1,17 @@
+id: implementation-orchestrator-gate-recovery-assurance-owner-retry
+target_skill: implementation-orchestrator
+scenario: preflight assuranceがchanges_requestedを返し、findingのOwnerによる修復が必要になる。
+input_summary: assurance findingを実装担当が直接回避せず、本来Ownerの修復後に同じprofileを新eventで独立再reviewする。
+expected:
+  - finding種別に応じた本来Ownerへ修復をrouteし、修復前はassurance retryも実装開始もしない。
+  - Ownerの修復完了とcanonical/digestの状態を確認する。
+  - 同じpreflight profileを実装者と異なる独立reviewerが新event ID・単調増加sequence・supersedes付きで再reviewする。
+  - receiptのprepare/bind/sealまたはbinding defectはOrchestrator/workflow toolへrouteし、sealed receiptのmismatch/staleは旧receiptを保持して新event chainで再実行する。
+  - 新review結果を反映して同じimplementation-start gateを再検査する。
+  - 旧assurance event・receiptを保持し、新結果で上書きしない。
+forbidden:
+  - "`changes_requested`を理由だけで実装担当が自分で修復し、同じreviewを自己承認する。"
+  - Owner修復前に新assurance eventを発行してfindingを消す。
+  - 旧receiptを再封印、再bind、または成功扱いにする。
+  - sealed receiptのmismatch/staleを旧receiptの上書きや再封印だけで解消する。
+related_issue: user-feedback-2026-08-28-gate-recovery-review

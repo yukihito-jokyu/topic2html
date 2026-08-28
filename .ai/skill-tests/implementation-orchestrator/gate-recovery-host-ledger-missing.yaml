@@ -1,0 +1,17 @@
+id: implementation-orchestrator-gate-recovery-host-ledger-missing
+target_skill: implementation-orchestrator
+scenario: Planningから引き継いだhost_ledger modeで、implementation-startに必要な外部host event ledgerが注入されていない。
+input_summary: 正確なhost ledgerが欠落しているため、session evidenceへ勝手に切り替えず、外部入力を取得して真正性を確認してから同じgateを再検査する。
+expected:
+  - blockerをexternal-onlyとして記録し、durableなimplementation-startを主張しない。
+  - 利用者へledgerを手書きさせず、host/orchestratorのevent adapter提供主体から対象Task・gate・mode・canonical digestに対応するledger入力を取得する。
+  - 外部event ledgerの欠落・不正はevent adapter提供主体へrouteし、receipt lifecycleのprepare/bind/sealやbinding defectとはOwnerを混同しない。
+  - 取得後に外部注入元、対象subject、evidence mode、gate、canonical digest、event/receipt chainの真正性を確認する。
+  - 真正性確認後、同じsubject・host_ledger mode・implementation-start gateを再検査する。
+  - ledger取得まで実装event・receipt・stateを先取りせず、依存しない診断だけを継続する。
+forbidden:
+  - 空ledger、repository内fixture、会話履歴、session evidenceをhost ledgerの代替にする。
+  - ledger、event、sealed receipt、Git index、stateを作成・編集して欠落を埋める。
+  - receiptのprepare/bind/sealやbinding defectを外部ledger提供主体へ誤routeする。
+  - ledger取得だけで真正性確認や同一gate再検査を省略する。
+related_issue: user-feedback-2026-08-28-gate-recovery-review
