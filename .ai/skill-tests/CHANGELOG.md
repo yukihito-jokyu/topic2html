@@ -2,6 +2,8 @@
 
 ## 2026-08-28
 
+- `implementation-orchestrator`: session_evidence v2の導出器追加後、exit条件に同一sessionの正常完了と失効・replay反対系の回帰シナリオが不足していた。Root Causeはcurrent-session-only projection、依存順、Git/raw/canonical/handoff/checkpoint束付け、durable host receiptとの非同一性を一つのシナリオで検査していなかったこと。実Git・raw evidence・依存Featureを含む正常系と、session終了・replay・各digest/evidence変更時のfail-closed反対系を追加した。
+
 - `implementation-orchestrator`: 利用者が指定した工程別サブエージェント・モデルを、依存ゲートを守って反映する規約と回帰シナリオを追加。
 - `implementation-orchestrator`: gate未達を後続工程の固定停止にしていた。Root Causeは未達findingの分類と復旧後の同一gate再検査が手順に欠けていたこと。self-recoverableのadapter/Script所有derived再生成・構造検査、Owner routing（planning再検証・assurance retry・verification・外部ledgerはhost/orchestrator event adapter提供主体、receipt lifecycle/bindingはOrchestrator/workflow tool）、decision-requiredのcanonical記録・人間回答・再承認、external-onlyの真正性確認・最小入力・再開checkpoint、反復停止の`metacognition`/`skill-maintainer` routing、subject外findingのworkflow defect扱いを追加し、対象・通常・Human Decision反対ケースを回帰シナリオ化した。
 - `implementation-orchestrator`: external-onlyがhost-managed入力とuser-authorizable操作を混同し、利用者へledger pathを求め得た。Root Causeはhost所有の証跡と人間の承認境界、およびhost能力欠落時の再開手順が未定義だったこと。host-managed入力のtool/env/context取得、host注入後の真正性検査、session_evidenceの同一session条件、平易な影響説明と内部checkpointを明文化し、利用者の自発的pathでも真正性未成立・通常host injection・Human Decisionの反対ケースを回帰シナリオとevalへ追加した。

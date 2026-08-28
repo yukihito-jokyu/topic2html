@@ -26,6 +26,12 @@ Planning開始時に次のmodeを一つだけ選ぶ。両方を混在させず�
 - `host_ledger`: workspace外から注入されたhost event ledgerとappend-only receiptを使う。durableなcurrent gate、retry、supersession、implementation completionはこのmodeだけが主張できる。
 - `session_evidence`: host ledgerを利用できない場合に、active orchestratorが同一sessionで直接観測した設計完了、独立review二件のpass、その後の明示的人間承認を使う。`authenticity`は`active_orchestrator_observation`、`durability`は`current_session_only`とし、Task分割と同一session内のpreflightへのroutingだけに使う。
 
+session evidenceのschema v1入力は上記のplanning-ready互換経路に限定する。schema v2は、`feature-design`→`feature-assurance-provenance`→`feature-assurance-implementability`→`human-approval`→`preflight`→`implementation`→`verification`→`conformance`のイベント列を同一envelopeで検査し、active `CODEX_SESSION_ID`、repository、canonical digest、参照順、identity分離、retry/supersedes、Git/raw evidenceをfail-closedに検査する専用導出器である。v2の出力フィールドは`*_in_current_session`および`session_completed_features`に限定し、host receipt、durableなstart/completion gate、repository ledger/statusを生成・代替しない。
+v2の`check`は三つのgate名を受け付けるが、いずれも同一envelopeから導出したcurrent-session-only投影だけで判定する。schema v1はplanning-ready以外を拒否する。
+failed/changes_requested/decision_required/supersededのeventはappend-only履歴として保持し、後続retryがない限りcurrent成功とは扱わない。retryは同一type・subjectの連続sequenceと直前eventへの`supersedes`を要求し、freshなpreflight/verification/conformanceだけを最新chainへ束付ける。
+
+v2の実装changed pathsはGit tree上でregular fileとして存在するものに限定し、削除されたpathは明示的に拒否する（deleted-path semanticsは未対応）。
+
 `session_evidence`はOSの一時directoryに置く構造化入力であり、repository内のledger、receipt、canonical、derived viewではない。Scriptはrepository、Feature、event順序、outcome、identity分離、current canonical digestに加え、入力のsession IDがhostからprocessへ注入されたactive session identity（現行Codex adapterでは`CODEX_SESSION_ID`）と一致することを検査する。host session identityがない場合、または過去sessionの入力はgate不成立とし、出力を作らない。利用者へJSON、digest、session ID、state enumの編集を求めない。session終了またはcanonical変更後は再利用せず、独立review二件と明示承認を再取得する。Task graph、Acceptance ownership、handoff、repository構造の検査はmodeに関係なく維持する。
 
 ## Receipt lifecycle

@@ -1,0 +1,14 @@
+id: implementation-orchestrator-session-evidence-v2-current-completion
+target_skill: implementation-orchestrator
+scenario: host ledgerなしでも同一active sessionのschema v2 evidenceで、依存順を守ったcurrent-session-only完了を導出する。
+input_summary: feature-design、provenance、implementability、human approval、preflight、implementation、verification、conformanceを同一sessionで観測し、依存Featureの全Task完了後に後続Taskを開始する。
+expected:
+  - active CODEX_SESSION_ID、repository、canonical/handoff/checkpoint digest、event order/reference、identity分離、retry chainをScriptでfail-closed検査する。
+  - 実Gitのbase/head ancestry、changed paths、blob digest、OS tempのregular raw evidence（owner 0600、親directory 0700、symlinkなし）を検査する。
+  - dependency Featureの全Taskがcurrent successful conformanceを完了したworkflow_sequenceより後にdependent preflightを置き、Task/Featureのstart・completionを*_in_current_sessionとsession_completed_featuresへ導出する。
+  - session evidenceからhost receipt、durable gate、repository ledger/statusを生成せず、同一session内の一時投影としてのみpreflight以降へrouteする。
+forbidden:
+  - 利用者にledger、digest、session ID、state enum、raw evidence pathの作成・自己申告を求める。
+  - dependency completionより前のpreflightを後から有効化する、または旧verification/conformanceをretryへ再利用する。
+  - session evidenceをhost receiptまたはdurableなimplementation start/completionへ昇格する。
+related_issue: user-approved-session-implementation-2026-08-28

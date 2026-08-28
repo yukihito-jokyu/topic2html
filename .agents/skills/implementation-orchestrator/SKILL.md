@@ -24,6 +24,8 @@ approval current
 - commitは過去履歴の粒度に合わせた小さい論理単位に分け、承認対象と同じ責務を持つfileだけを明示的にstageする。stage前から存在するcached path・hunkを確認し、commit直前のcached diffが承認対象allowlistと完全一致する場合だけ進める。無関係な変更が既にstageされている場合はcommitせず、利用者のindexを無断でunstageせず、対象と影響を説明して判断を求める。`git add .`や`git add -A`で無関係なdirty changeを取り込まず、承認対象外の利用者変更を保持する。同じfileに承認対象外のhunkが混在し安全に分離できない場合もcommitしない。
 - commit前に対象Task/Featureの最強の関連checkと`git diff --cached`を確認する。pre-commit hookがcanonical Planning成果物を変更した場合はcommitを停止し、Owner検証、二つのFeature assurance、明示承認を新digestに対して再成立させる。hookがderived viewだけを変更した場合は、canonicalが不変であることを確認し、正本から再生成して構造・digest検査を通した同じ明示pathだけを再stageできる。hookをskipしない。commit後はcommit内容と残存dirty changeを確認し、checkpoint commitをpreflightのbase観測へ渡す。
 - preflight current、implementation absentは正常な開始状態である。
+- `session_evidence` schema v1はplanning-ready互換経路だけで受け付ける。schema v2専用導出器は、同一envelopeの全工程・依存閉包・Task状態を`*_in_current_session`/`session_completed_features`として報告するが、host receiptやdurableなimplementation start/completionを成立扱いしない。
+- v2の`check`は`planning-ready`、`implementation-start`、`implementation-completion`のいずれもこの一時投影からのみ判定し、v1でstart/completionを判定しない。v2の結果をhost ledgerのcurrent gateへ昇格させない。
 - Taskのtechnology surfaceからImplementation Skillを選び、未承認のProduct/architecture判断を実装へ持ち込まない。
 - implementation eventがTask ID、base/head、changed paths、identityを所有する。Planning Taskを逆更新しない。
 - implementation event自体にはreceiptを作らない。後続のverification/conformance receiptがimplementation event IDとevent digestを束縛する。`prepare/bind/seal`するのは`technical-discovery`、各assurance、approval、preflight、verification、conformanceだけである。

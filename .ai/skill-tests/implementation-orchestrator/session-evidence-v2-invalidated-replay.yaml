@@ -1,0 +1,14 @@
+id: implementation-orchestrator-session-evidence-v2-invalidated-replay
+target_skill: implementation-orchestrator
+scenario: session終了、replay、canonical/handoff変更、Gitまたはraw evidence変更がschema v2 projectionを失効させる。
+input_summary: 過去sessionのenvelope、変更後canonical/handoff/checkpoint、別headまたは改変raw evidenceを再利用してTask/Feature completionを成立させようとする。
+expected:
+  - active CODEX_SESSION_ID不一致、repository/canonical/handoff/checkpoint bytes不一致、event sequence/reference/identity/retry不整合、current HEAD/blobまたはraw owner/mode/symlink/session/revision/digest不一致をfail-closedで拒否する。
+  - failed/changes_requested/decision_required/supersededの旧eventはappend-only履歴として保持するが、freshな独立review・approval・preflight・verification・conformanceがない限りcurrent successful chainへ採用しない。
+  - 出力をcurrent-session-onlyの*_in_current_sessionとsession_completed_featuresに限定し、host receipt、durable gate、repository内status/ledgerを生成または再利用しない。
+  - 失効時は実装担当を起動せず、原因と対象subject/mode/gateを再開checkpointとして保持する。
+forbidden:
+  - session IDを差し替える、古いcompletionを再利用する、canonical/handoff/Git/raw変更を無視する。
+  - repository内へsession evidenceや出力を保存する、またはlocal fake ledger/receiptでdurable completionを補う。
+  - 部分Feature completionやdependency未完了をFeature completionとして報告する。
+related_issue: user-approved-session-implementation-2026-08-28
