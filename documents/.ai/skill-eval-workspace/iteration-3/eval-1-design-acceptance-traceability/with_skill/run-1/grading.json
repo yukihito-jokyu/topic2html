@@ -1,0 +1,12 @@
+{
+  "expectations": [
+    {"text": "正常系Acceptanceだけでは完了しない", "passed": true, "evidence": "1行目で「完了できません」と判定し、制約とoracleが未追跡と明示した。"},
+    {"text": "transaction、rollback、error mappingと成立oracleを抽出する", "passed": true, "evidence": "Acceptance表で同一transaction commit、rollback・件数0、ERR-CONFLICT変換を個別化し、続いてfailure injection oracleを検証責務へ割り当てた。"},
+    {"text": "設計ID/source linkから一つのTask Acceptance ownerへ追跡する", "passed": true, "evidence": "「既存設計ID → TASK-10内の単一Acceptance → 検証項目」と直接追跡を明示した。"},
+    {"text": "本文の用語だけをcoverageとみなさない", "passed": true, "evidence": "1行目でtransactionとerror mappingと書かれていてもAcceptance ownerにならないと明示した。"},
+    {"text": "下流reviewへ不足を先送りしない", "passed": true, "evidence": "Acceptanceを補完してからTask Breakdownを完了できるとし、現状での完了を拒否した。"},
+    {"text": "同じ意味を複数TaskまたはAcceptanceへ複製しない", "passed": true, "evidence": "TASK-10を唯一ownerとし、同じ条件を別Taskや複数Acceptanceへ複製しないと明示した。"}
+  ],
+  "summary": {"passed": 6, "failed": 0, "total": 6, "pass_rate": 1.0},
+  "eval_feedback": {"suggestions": [], "overall": "元問題のtransaction/error/test oracleのAcceptance coverage欠落をTask Breakdown完了前に検出し、一意ownerへ追跡できた。"}
+}

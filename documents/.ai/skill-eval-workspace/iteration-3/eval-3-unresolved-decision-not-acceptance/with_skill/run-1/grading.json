@@ -1,0 +1,12 @@
+{
+  "expectations": [
+    {"text": "未解決L3/L4をAcceptanceに変換しない", "passed": true, "evidence": "1行目で仮置きの全体rollbackを確定して完了できないと明示した。"},
+    {"text": "Decision Ownerとcanonical Markdownへ戻す", "passed": true, "evidence": "feature-design Ownerへ差し戻し、DEC-FEAT-030のcanonical Markdownに選択・影響・推奨・回答欄を持たせると明示した。"},
+    {"text": "人間Decisionと設計反映後にreview・approvalを再成立させる", "passed": true, "evidence": "planning-orchestratorによる人間Decision、feature-designへの反映、二つの独立review、明示承認の順を示した。"},
+    {"text": "currentになるまでTask Breakdownを完了しない", "passed": true, "evidence": "review・承認後にtask-breakdownを最初から再開し、確定contractを追跡してから完了するとした。"},
+    {"text": "AssumptionとしてL3/L4を下流へ送らない", "passed": true, "evidence": "仮置きの全体rollbackをAssumptionや実装詳細として下流へ送れないと明示した。"},
+    {"text": "確定済み部分だけでTaskを作成しない", "passed": true, "evidence": "確定済み部分だけでTaskを作成・完了することも不可と明示した。"}
+  ],
+  "summary": {"passed": 6, "failed": 0, "total": 6, "pass_rate": 1.0},
+  "eval_feedback": {"suggestions": [], "overall": "Human Decision反対ケースでL3/L4の既成事実化を防ぎ、Decisionから再review・承認までの再開順を維持した。"}
+}

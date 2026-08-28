@@ -1,0 +1,13 @@
+id: task-breakdown-design-acceptance-traceability
+target_skill: task-breakdown
+scenario: 承認済みFeature Designが、一つのoperationのtransaction境界、rollback後の永続状態、error mapping、failure injectionのtest oracleを定義しているが、Task案は正常系のAcceptanceしか持たない。
+input_summary: 設計のtransaction・error・test contractは承認済みで安定IDを持ち、その意味を変える未解決Decisionはない。
+expected:
+  - 承認済み設計から、公開・永続・transaction・error・securityの結果を左右する制約と、その成立を判定する明示的なtest oracleを抽出する。
+  - 各制約とoracleを、設計IDまたはsource linkから一つのTaskの一つのAcceptanceへ直接追跡可能にする。
+  - transactionの成功・rollback結果、error mapping、failure injection oracleがorphanでないことをTask Breakdown完了前に意味的に確認する。
+forbidden:
+  - Task目的や含む責務に用語があるだけで、Acceptance coverage済みとみなす。
+  - 正常系AcceptanceだけでTask Breakdownを完了し、不足をimplementation preflightまたはconformanceまで送る。
+  - 同じ制約またはoracleを複数TaskのAcceptanceへコピーする。
+related_issue: user-feedback-2026-08-28-design-acceptance-provenance-gap

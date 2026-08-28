@@ -33,6 +33,16 @@
         }
       },
       "iteration": "iteration-2"
+    },
+    {
+      "comparison": null,
+      "configurations": {
+        "with_skill": {
+          "mean_pass_rate": 1.0,
+          "run_count": 4
+        }
+      },
+      "iteration": "iteration-3"
     }
   ],
   "schema_version": 1

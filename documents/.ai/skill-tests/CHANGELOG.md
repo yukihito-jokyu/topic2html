@@ -2,6 +2,23 @@
 
 ## 2026-08-28
 
+- 対象: `workflow:skill-check`、`skill-maintainer`
+- 症状: 実行済み評価の検査がiteration-2の単一gradingへ固定され、最新iterationの評価結果・run数・出力欠損を検出できなかった。
+- Root Cause: architecture checkerに評価workspaceのcurrent選択規則がなく、固定パスのgrading expectationsだけを検査していた。
+- 修正: iteration/eval numeric IDをcanonical `[1-9]\\d*`へ限定し、先頭ゼロaliasを選択前に拒否する。iteration番号を数値順で決定論的に選び、最新iterationのeval inventory・eval directory・eval metadata・with_skill/run directoryを列挙する。inventoryのeval ID/nameと実在eval、各eval metadataの`expected_runs`と実在run IDを完全一致させ、各runのexpectationsのbool結果からgrading summaryを再計算し、有限かつ[0,1]の正規化率を厳密照合する。run count、非空output、metadata assertionとの完全一致、重複artifact、workspace summaryも相互検査し、最新評価が欠損・不正でも旧iterationへfallbackしない。
+- Regression Script: `documents/tools/workflowctl/tests/test_skill_architecture.py`で数値順選択、iteration-03/eval-01の拒否、古いiterationへのfallback禁止、inventory/eval metadata/grading/output/runの欠損・脱落・不正・重複、宣言外eval/run、summaryの自己申告改ざん・許容誤差、summary整合性を検査する。
+- Follow-up: grading/workspace summaryのrateを`float()`変換する際のOverflowErrorを捕捉し、finiteかつ[0,1]のcanonical rate比較で巨大整数や許容誤差を拒否する。`10**400`、false/pass、非bool、zero assertionも回帰検査する。
+
+- 対象: `task-breakdown`
+- 症状: Feature Designにtransaction/rollback、error境界、failure injectionのtest oracleがあるのに、Task Acceptanceが正常系だけを所有し、実装開始直前のreviewで初めて責務欠落が発見された。
+- Root Cause: Acceptanceの一意ownerと構造上のorphanは検査していたが、承認済み設計の重要制約・test oracleからTask Acceptanceへの意味的coverage確認がTask Breakdown手順になかった。
+- 修正: 公開・永続・transaction・error・securityの結果を左右する承認済み制約と明示的なtest oracleを抽出し、設計ID/source linkから一つのTask Acceptanceとowner、そのAcceptanceの検証項目へ追跡する完了前チェックを追加した。不足時はTask Breakdownを完了せず、局所実装詳細のAcceptance化と未解決L3/L4 Decisionの無断確定は禁止した。共有matrix/harness例外ではverification Taskのdependencyへbehavior Taskを記録する。
+- Regression Scenario: `task-breakdown/design-acceptance-traceability.yaml`、`task-breakdown/design-supporting-detail-boundary.yaml`、`task-breakdown/unresolved-decision-not-acceptance.yaml`
+- Behavior Eval: `documents/.ai/skill-eval-workspace/iteration-3/`で、元問題・近接正常・Human Decision反対ケースを`gpt-5.6-terra`の`with_skill`で実行した。17/17の意味assertionがpassし、3ケースともpass rate 1.0だった。
+- Follow-up: 独立価値を持つ共有matrix/harnessでもoracleをbehavior Taskに固定するruleは、検証責務を一意所有できないSkill defectだと確定した。behavior Acceptanceは一意のbehavior Taskに維持しつつ、複数Task・component・boundaryで再利用する独立価値あるmatrix/harnessに限り、依存する専用verification Taskがoracleを一意所有できる例外を追加した。例外はsource Acceptance/設計IDからoracleを経由するlinkとbehavior TaskへのDAG依存を必須とする。
+- Regression Scenario: `task-breakdown/shared-verification-oracle-ownership.yaml`
+- Follow-up Behavior Eval: `documents/.ai/skill-eval-workspace/iteration-3/eval-4-shared-verification-oracle-ownership/`で新例外を`with_skill`評価し、9/9の意味assertionがpassした。既存3ケースの17/17も更新後ruleと矛盾しないことを再照合した。
+
 - 対象: `implementation-orchestrator`、Workflow Contract
 - 症状: Feature設計とTaskの承認後、Planning変更をrepository commitへ固定せず、そのままimplementation preflightへ進む規則になっていた。
 - Root Cause: approval evidenceとimplementation eventの境界は定義されていたが、承認済みcanonicalを不変なGit baseへ固定するcheckpointとcommit規約のfallbackがなかった。

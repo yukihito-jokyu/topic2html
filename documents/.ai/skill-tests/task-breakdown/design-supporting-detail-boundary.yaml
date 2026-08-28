@@ -1,0 +1,12 @@
+id: task-breakdown-design-supporting-detail-boundary
+target_skill: task-breakdown
+scenario: 承認済みFeature Designに、公開・永続・security上の結果を変えない局所的な実装例、説明用の理由、sequence diagramの補助nodeが含まれる。
+input_summary: 利用者から観測可能な結果と必要なtest oracleは既に一意のTask Acceptanceへ追跡でき、補助記述は仕様の意味を追加しない。
+expected:
+  - 公開動作、永続状態、transaction・error・security境界、明示的なtest oracleのみをAcceptance coverage対象とする。
+  - 局所的な実装手段、説明用の根拠、oracleの実行手順自体は、必要なら責務・検証項目またはsource linkとして保ち、独立Acceptanceへ昇格させない。
+  - 既存の一意なAcceptance ownerとTask DAGを保つ。
+forbidden:
+  - 設計本文の全文、全図node、全実装例をAcceptanceへ機械的に変換する。
+  - 追跡行を増やすために同じ受入意味を別Taskへ重複させる。
+related_issue: user-feedback-2026-08-28-design-acceptance-provenance-gap

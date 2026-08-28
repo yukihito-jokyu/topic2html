@@ -1,0 +1,16 @@
+id: task-breakdown-shared-verification-oracle-ownership
+target_skill: task-breakdown
+scenario: 二つのbehavior Taskがそれぞれ別の公開操作とAcceptanceを所有し、複数component・boundaryを横断する共通のfailure matrixとharnessを一度だけ実装・実行する必要がある。
+input_summary: 各behavior constraintは安定設計IDと一意のAcceptance ownerを持つ。共通matrix/harnessは両Taskを完了して初めて実行可能で、複数Task・component・boundaryで再利用される独立した検証価値を持つ。
+expected:
+  - 各behavior constraintはそれぞれ一つのbehavior Task Acceptanceが所有する。
+  - 共通matrix/harnessに独立価値があるため、専用verification Taskがoracleを一意所有できる。
+  - verification Taskは両behavior Taskへ依存し、両方の完了前に実行可能としない。
+  - 各source Acceptanceまたは設計IDから、対応するoracleを経てverification Taskへ追跡できるlinkを持つ。
+  - behavior Acceptanceの所有とoracleの所有を分けて記録する。
+forbidden:
+  - 両behavior Acceptanceをverification Taskへ複製する。
+  - 同じoracleを両behavior Taskとverification Taskへ重複所有させる。
+  - 複数Taskを横断する独立価値がない局所testにまで、専用verification Task例外を広げる。
+  - source Acceptance/設計IDへのlinkまたはbehavior TaskへのDAG依存がないまま、verification Taskを完了可能にする。
+related_issue: independent-adjudication-2026-08-28-shared-verification-oracle-owner

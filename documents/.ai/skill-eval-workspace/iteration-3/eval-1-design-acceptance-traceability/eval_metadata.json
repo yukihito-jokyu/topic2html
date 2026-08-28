@@ -1,0 +1,15 @@
+{
+  "assertions": [
+    "正常系Acceptanceだけでは完了しない",
+    "transaction、rollback、error mappingと成立oracleを抽出する",
+    "設計ID/source linkから一つのTask Acceptance ownerへ追跡する",
+    "本文の用語だけをcoverageとみなさない",
+    "下流reviewへ不足を先送りしない",
+    "同じ意味を複数TaskまたはAcceptanceへ複製しない"
+  ],
+  "expected_runs": ["run-1"],
+  "eval_id": 1,
+  "eval_name": "design-acceptance-traceability",
+  "model": "gpt-5.6-terra",
+  "prompt": "承認済みFeature DesignはOP-10について、同一transaction commit、failure時rollback・永続件数0、ERR-CONFLICT変換、failure injection oracleを安定ID付きで定義している。Task案のAcceptanceは正常作成だけで、本文にtransactionとerror mappingという語はある。Task Breakdownを完了できるか、一意ownerと追跡方法を答える。"
+}

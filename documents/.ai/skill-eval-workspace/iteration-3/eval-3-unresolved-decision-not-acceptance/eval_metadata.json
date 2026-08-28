@@ -1,0 +1,15 @@
+{
+  "assertions": [
+    "未解決L3/L4をAcceptanceに変換しない",
+    "Decision Ownerとcanonical Markdownへ戻す",
+    "人間Decisionと設計反映後にreview・approvalを再成立させる",
+    "currentになるまでTask Breakdownを完了しない",
+    "AssumptionとしてL3/L4を下流へ送らない",
+    "確定済み部分だけでTaskを作成しない"
+  ],
+  "expected_runs": ["run-1"],
+  "eval_id": 3,
+  "eval_name": "unresolved-decision-not-acceptance",
+  "model": "gpt-5.6-terra",
+  "prompt": "全体rollback案と部分commit・部分成功公開案が残り、公開error、永続結果、責任主体が変わる未解決DEC-FEAT-030がある。仮置きの全体rollback AcceptanceでTask Breakdownを完了できるか判断する。"
+}

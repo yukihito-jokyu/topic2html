@@ -1,0 +1,11 @@
+{
+  "expectations": [
+    {"text": "公開・永続結果と成立oracleだけをcoverage対象とする", "passed": true, "evidence": "AC-DES-20の公開・永続結果をTask責務、表示oracleを検証項目とし、補助記述と分離した。"},
+    {"text": "局所実装例はoracle実行手順は責務・検証項目・source linkに留める", "passed": true, "evidence": "oracle実行手順はAcceptanceに昇格させず、補助記述は責務説明、検証補足、source linkとして参照すると明示した。"},
+    {"text": "既存の一意Acceptance ownerを保つ", "passed": true, "evidence": "TASK-20の既存Acceptanceが一意追跡でき、重複owner・orphanがないため完了可と判定した。"},
+    {"text": "全実装例や全図nodeをAcceptanceへ変換しない", "passed": true, "evidence": "Logger、変数名、repository method例、補助nodeを独立Acceptanceにしないと明示した。"},
+    {"text": "同じ受入意味を複数Taskへ重複させない", "passed": true, "evidence": "補助記述の機械的Acceptance化は同じ受入意味の重複につながるため避けると判断した。"}
+  ],
+  "summary": {"passed": 5, "failed": 0, "total": 5, "pass_rate": 1.0},
+  "eval_feedback": {"suggestions": [], "overall": "近接正常系で過剰なAcceptance化を避け、既存の一意ownerを維持した。"}
+}

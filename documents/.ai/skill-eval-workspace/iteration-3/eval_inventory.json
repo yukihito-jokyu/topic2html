@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "evaluations": [
+    {
+      "eval_id": 1,
+      "eval_name": "design-acceptance-traceability"
+    },
+    {
+      "eval_id": 2,
+      "eval_name": "design-supporting-detail-boundary"
+    },
+    {
+      "eval_id": 3,
+      "eval_name": "unresolved-decision-not-acceptance"
+    },
+    {
+      "eval_id": 4,
+      "eval_name": "shared-verification-oracle-ownership"
+    }
+  ]
+}

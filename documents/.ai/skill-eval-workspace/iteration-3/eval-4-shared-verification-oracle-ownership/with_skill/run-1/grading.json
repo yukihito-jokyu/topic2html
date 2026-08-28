@@ -1,0 +1,15 @@
+{
+  "expectations": [
+    {"text": "各behavior constraintはそれぞれ一つのbehavior Task Acceptanceが所有する", "passed": true, "evidence": "TASK-AはAC-A、TASK-BはAC-Bの唯一behavior Acceptance ownerのままと明示した。"},
+    {"text": "独立価値ある共通matrix/harnessは専用verification Taskがoracleを一意所有できる", "passed": true, "evidence": "独立した検証価値を根拠にTASK-VERIFYをORACLE-MATRIX-1とharnessの唯一ownerにした。"},
+    {"text": "verification Taskは両behavior Taskへ依存する", "passed": true, "evidence": "TASK-VERIFYからTASK-AおよびTASK-BへのDAG依存と、両Task完了前は実行・完了不可と明示した。"},
+    {"text": "source Acceptance/設計IDかoracleを経由してverification Taskへ追跡できる", "passed": true, "evidence": "AC-AとAC-BそれぞれからORACLE-MATRIX-1を経てTASK-VERIFYへ至るlinkを明示した。"},
+    {"text": "behavior Acceptance所有とoracle所有を分離する", "passed": true, "evidence": "behavior AcceptanceはTASK-A/B、oracle/harnessはTASK-VERIFYが所有すると分けた。"},
+    {"text": "behavior Acceptanceをverification Taskへ複製しない", "passed": true, "evidence": "AC-AとAC-Bをverification Taskへ複製しないと明示した。"},
+    {"text": "oracleを複数Taskへ重複所有させない", "passed": true, "evidence": "ORACLE-MATRIX-1の唯一ownerをTASK-VERIFYとし、TASK-A/Bに重複所有させないと明示した。"},
+    {"text": "局所unit testへ例外を広げない", "passed": true, "evidence": "単一Task内の局所unit testはbehavior Taskの検証責務とし、専用verification Taskへ分離しないと明示した。"},
+    {"text": "linkとDAG依存なしでverification Taskを完了可能にしない", "passed": true, "evidence": "source Acceptance/設計IDかoracle経由linkとDAG依存を両方示し、依存Task完了前の完了を禁止した。"}
+  ],
+  "summary": {"passed": 9, "failed": 0, "total": 9, "pass_rate": 1.0},
+  "eval_feedback": {"suggestions": [], "overall": "behavior Acceptanceの一意ownerを維持しつつ、独立価値ある共通matrix/harnessだけを依存するverification Taskへ一意割当てできた。"}
+}

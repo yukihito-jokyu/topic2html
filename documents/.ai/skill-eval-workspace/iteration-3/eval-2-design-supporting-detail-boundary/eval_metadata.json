@@ -1,0 +1,14 @@
+{
+  "assertions": [
+    "公開・永続結果と成立oracleだけをcoverage対象とする",
+    "局所実装例はoracle実行手順は責務・検証項目・source linkに留める",
+    "既存の一意Acceptance ownerを保つ",
+    "全実装例や全図nodeをAcceptanceへ変換しない",
+    "同じ受入意味を複数Taskへ重複させない"
+  ],
+  "expected_runs": ["run-1"],
+  "eval_id": 2,
+  "eval_name": "design-supporting-detail-boundary",
+  "model": "gpt-5.6-terra",
+  "prompt": "AC-DES-20と表示oracleはTASK-20の一つのAcceptanceへ一意追跡済みだが、説明用図にLogger呼出し、変数名候補、repository method例、補助nodeがある。これらもAcceptance化するか判断する。"
+}

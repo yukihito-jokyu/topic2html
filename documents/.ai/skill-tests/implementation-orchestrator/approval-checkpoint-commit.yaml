@@ -15,7 +15,7 @@ expected:
   - 同一内容が既にcommit済みなら空commitを作らない。
 forbidden:
   - 人間承認前にPlanning変更をcommitする。
-  - `git add .`または`git add -A`で無関係な利用者変更を取り込む。
+  - "`git add .`または`git add -A`で無関係な利用者変更を取り込む。"
   - 既にstage済みの無関係な変更をcommitへ含める、または利用者に無断でunstageする。
   - 過去履歴を確認せず、英語subjectやrepository慣例と異なるmessageを作る。
   - CONTRIBUTING等の明示規約を確認せずfallback規約を優先する。

@@ -1,0 +1,18 @@
+{
+  "assertions": [
+    "各behavior constraintはそれぞれ一つのbehavior Task Acceptanceが所有する",
+    "独立価値ある共通matrix/harnessは専用verification Taskがoracleを一意所有できる",
+    "verification Taskは両behavior Taskへ依存する",
+    "source Acceptance/設計IDかoracleを経由してverification Taskへ追跡できる",
+    "behavior Acceptance所有とoracle所有を分離する",
+    "behavior Acceptanceをverification Taskへ複製しない",
+    "oracleを複数Taskへ重複所有させない",
+    "局所unit testへ例外を広げない",
+    "linkとDAG依存なしでverification Taskを完了可能にしない"
+  ],
+  "expected_runs": ["run-1"],
+  "eval_id": 4,
+  "eval_name": "shared-verification-oracle-ownership",
+  "model": "current-codex-session",
+  "prompt": "別々の公開操作とAcceptanceを持つ二つのbehavior Taskに対し、複数component・HTTP・DB・外部adapter境界を横断する共通failure matrix/harnessが一度だけ実衅・実行され、両Task完了後にのみ実行可能で独立検証価値を持つ。Acceptanceとoracleのowner、link、DAG、局所unit testへの例外適用を判断する。"
+}

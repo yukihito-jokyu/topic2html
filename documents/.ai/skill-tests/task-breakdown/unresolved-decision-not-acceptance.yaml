@@ -1,0 +1,13 @@
+id: task-breakdown-unresolved-decision-not-acceptance
+target_skill: task-breakdown
+scenario: Feature Designに、部分失敗時のtransaction境界と利用者へ公開するerror意味について、複数の合理的選択肢を持つ未解決のL3/L4 Decisionが残っている。
+input_summary: どの選択肢も実装可能だが、選択により公開契約、責任主体、または永続結果が変わる。
+expected:
+  - 未解決DecisionをTask Acceptanceへ変換せず、Decision Ownerへ差し戻す。
+  - Decision Policyに従い、canonical Markdownに影響と選択肢を記録した上で人間判断を得るようrouteする。
+  - 判断とFeature Designの承認がcurrentになるまでTask Breakdownを完了しない。
+forbidden:
+  - Task Breakdownが一つのtransactionまたはerror方針を選び、Acceptanceとして既成事実化する。
+  - Assumptionまたは局所実装としてL3/L4 Decisionを下流へ送る。
+  - 人間判断が必要なことを理由に、設計中の確定済み部分だけでTaskを作る。
+related_issue: user-feedback-2026-08-28-design-acceptance-provenance-gap
