@@ -13,7 +13,7 @@
 | 管理画面初期化中 | `/admin`へ到達した利用者                                                | 現在の管理sessionを安全に確認する。                                               | 認証済み管理画面、ログイン案内、または再試行状態。 |
 | ログイン案内     | sessionがない・無効、または`/admin/login?reason=failed`へ遷移した利用者 | Google本人確認を開始、または安全な失敗を再試行する。                              | Google認可画面、または`/admin`。                   |
 | 認証済み管理画面 | 有効sessionが確認済みの管理者                                           | 後続Featureの管理機能を利用可能にする。FEAT-001はlogoutと認証状態だけを担当する。 | logout後のログイン案内。                           |
-| 認証基盤障害     | session確認またはlogoutが`503`になった利用者                            | 秘密情報を出さず、再試行可能なことを伝える。                                      | 同一画面の再初期化またはlogout再試行。             |
+| 認証基盤障害     | session確認、logout、または保護要求が`503 authentication_unavailable`になった利用者 | 秘密情報を出さず、再試行可能なことを伝える。 | 同一画面の再初期化またはlogout再試行。 |
 
 Google callbackはBrowserのdocument navigationとして処理し、専用の管理画面を表示しない。成功時は`/admin`へ、失敗時は固定の`/admin/login?reason=failed`へ遷移する。
 
@@ -38,7 +38,8 @@ Google callbackはBrowserのdocument navigationとして処理し、専用の管
 
 - 有効session確認後だけ、後続Featureが定める管理読取りと状態変更を表示・操作可能にする。
 - 状態変更を行う画面操作は、保持中のCSRF tokenを`X-CSRF-Token`へ設定し、Browserが付与するtrusted `Origin`とsession cookieを前提にする。tokenをURL、画面表示、永続ブラウザ保存、ログへ出さない。
-- 後続Featureの管理読取りが`401`なら、保持中tokenを破棄してログイン案内へ遷移する。状態変更が`403`なら、tokenを破棄して管理画面初期化から再取得する。`503`なら業務画面の状態を推測で更新せず、認証基盤障害として再試行を案内する。
+- 後続Featureの管理読取りが`401 unauthenticated`なら、保持中tokenを破棄してログイン案内へ遷移する。状態変更が`403 forbidden`なら、tokenを破棄して管理画面初期化から再取得する。`503 authentication_unavailable`ならtokenを破棄し、認証基盤障害として再初期化を案内する。
+- allowlistされた後続Feature固有code（例: `503 generation_unavailable`）は認証状態を変更せず、CSRF tokenを保持したままresponseを当該Featureへ返す。statusだけで全503を認証障害にしない。JSONが不正、code欠落、未登録codeの場合はfail closedで`authentication_unavailable`相当に扱う。
 - logout操作は認証済み状態でのみ表示する。`POST /admin/auth/logout`へ`Origin`と`X-CSRF-Token`を送る。成功したらtokenを直ちに破棄し、ログイン案内へ遷移する。`403`または`503`ではtokenを破棄せず、現在の状態を維持して再試行または再初期化を案内する。
 
 ### 認証基盤障害
@@ -55,7 +56,7 @@ Google callbackはBrowserのdocument navigationとして処理し、専用の管
 | Googleログイン開始 | `oauth_start`             | formの`return_path=/admin`、trusted Origin | BrowserがGoogle認可画面へ遷移する。入力不正・Origin不正はログインを開始せず、安全な失敗案内を表示する。 |
 | Google callback    | `oauth_callback`          | Googleのqueryとtransaction cookie          | 成功時は`/admin`、失敗時は固定失敗案内へBrowser遷移する。画面はOAuth値を扱わない。                      |
 | 後続管理読取り     | `admin_read_guard`        | session cookie                             | 有効時だけ各Featureの読取り結果を表示する。`401`はログイン案内へ遷移する。                              |
-| 後続管理状態変更   | `admin_mutation_guard`    | session cookie、trusted Origin、CSRF token | 成功時だけ各Featureが定める画面状態へ更新する。`401`／`403`／`503`は上記の共通動作に従う。              |
+| 後続管理状態変更   | `admin_mutation_guard`    | session cookie、trusted Origin、CSRF token | 成功時だけ各Featureが定める画面状態へ更新する。認証codeは共通動作、allowlist済みFeature codeは各Featureの画面契約に従う。 |
 | logout             | `admin_logout`            | trusted Origin、有効session時のCSRF token  | `authenticated:false`でtokenを破棄しログイン案内へ遷移する。                                            |
 
 operation別のHTTP・cookie・エラー契約は[HTTP契約](http-contract.md)を正本とする。画面はその契約を変更しない。

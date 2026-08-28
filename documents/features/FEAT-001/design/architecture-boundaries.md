@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `backend/` | `cmd`、`handler`、`usecase`、`repository`、`domain`、Migration、Backend検証。 | React UI資産、生成HTML、Browserへ配布するSecret。 |
 | `frontend/` | 管理UIのNode.js/TypeScript/React資産、Frontendの型検査・unit/UI検証。 | Go内部package、PostgreSQL接続、Google Client Secret、session/CSRF/OAuth値の永続保存。 |
-| 生成HTML隔離origin | FEAT-005が所有する非信頼表示の配置・実行境界。 | FEAT-001の管理session、管理API client、Google/Codex/DB資格情報。 |
+| 生成HTML隔離origin | FEAT-005が所有する非信頼表示の配置・実行境界。 | FEAT-001の管理session、管理API client、Google/LiteLLM/Z.AI/DB資格情報。 |
 
 Backendの物理ディレクトリは、少なくとも`cmd`、`handler`、`usecase`、`repository`、`domain`を区別して依存を可視化する。`cmd`だけが全Server設定・Secretを読取り起動時に検証し、検証済み値を各層へconstructor注入する。PostgreSQL、Google、暗号、migrationの外部I/O実装は`repository`に置くが、`repository`は環境変数・Secret storeを直接読まない。承認済み[DEC-FEAT-003](../decisions/DEC-FEAT-003.md)により、`backend/`は独立Go module・独立検証単位であり、Go依存の正本は`backend/go.mod`と`backend/go.sum`だけとする。
 

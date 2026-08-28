@@ -24,4 +24,17 @@
 - session不正: `401`を返し、業務状態を変更しない。必要に応じてsession cookieを削除する。ただし`admin_logout`は、信頼済みoriginの検査に成功し、sessionが匿名・期限切れ・失効済みと判明した場合に限り、この応答を使わず、cookie削除と`authenticated: false`を返す。
 - CSRF不正: `403`を返し、業務状態を変更しない。許可メール、token、内部検証理由は返さない。
 
+## 後続Featureとのtransaction・error合成
+
+認可済み状態変更executorは、一つのPostgreSQL transaction内でsessionの条件付きidle更新を行い、同じtransactionに束縛された後続Featureの永続化portをoperationへ渡す。後続operationは新しいtransactionを開始せず、このportだけで業務更新を行う。
+
+後続operationの結果は、guard認証結果と混同しない型付き分類でexecutorへ返す。
+
+- `business_success`: idle更新と業務更新をcommitし、Featureの成功結果を返す。
+- `business_rejection`: 競合・対象なし・入力の意味的不一致などFeature固有の安定codeを保ったまま全更新をrollbackする。
+- `business_unavailable`: 後続Featureの永続化を安全に完了できない。Feature固有の安全な`503` codeを保ったまま全更新をrollbackする。
+- guardのsession読取、条件付きidle更新、transaction開始・commit自体の失敗: `503 authentication_unavailable`として全更新をrollbackする。
+
+後続operationの生errorを公開せず、Feature codeとguard codeをallowlistされた型で分離する。これにより、業務失敗を`authentication_unavailable`へ置き換えず、かつ業務更新だけまたはidle期限だけがcommitされる状態を作らない。
+
 cookieを添付するだけのGET/HEADは業務状態を変更してはならない。これにより、OAuth callback以外のクロスサイトGETによる状態変更を禁止する。

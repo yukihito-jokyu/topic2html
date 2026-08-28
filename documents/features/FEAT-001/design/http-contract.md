@@ -13,4 +13,6 @@ Cookieは`__Host-topic2html_oauth_tx`と`__Host-topic2html_admin_session`を使�
 
 callbackはGoogle側で失敗してもBrowserへ技術詳細を返さない。`oauth_callback`の失敗redirectはsession cookieを発行しない。管理状態変更の共通ガードは後続FeatureのHTTP操作に、上記session cookie、`Origin`、`X-CSRF-Token`を適用する。有効session不正は`401 unauthenticated`（必要時cookie削除）、Origin/CSRF不正は`403 forbidden`、成功時のみ後続操作を実行しidle期限を更新する。
 
+guard成功後の後続Featureが型付きの業務拒否または業務基盤障害を返した場合は、idle期限と業務更新を同じtransactionでrollbackし、後続Featureが定義するstatusと安定error codeをそのまま返す。session保護記録、guardの条件付き更新、transaction開始・commitの失敗だけを`503 authentication_unavailable`へ写像する。生errorまたは未登録codeを透過してはならない。
+
 管理読取りの共通ガードは、後続Featureの管理プレビュー・履歴・任意版確認など、公開閲覧ではないread operationに上記session cookieを適用する。有効sessionなら読取りを通し、sessionなし・無効・期限切れ・許可メール不一致なら`401 unauthenticated`（必要時cookie削除）として業務データを返さない。読取りはCSRF tokenもidle期限更新も不要である。

@@ -1,3 +1,3 @@
 # データ所有権
 
-本人確認境界は許可メール設定、生成境界は試行結果、コンテンツ境界は版と公開状態、整理境界はタグと掲載場所を所有する。生成HTML実行境界は資格情報・セッション・秘密値を所有しない。永続化方式と詳細スキーマはDEC-ARCH-001およびFeature Designで決める。
+本人確認境界は許可メール設定、生成境界は生成ジョブ・試行結果・再試行判断、コンテンツ境界は版と公開状態、整理境界はタグと掲載場所を所有する。生成HTML実行境界は資格情報・セッション・秘密値を所有しない。外部LiteLLMサービスは要求処理を担う外部dependencyであり、業務上の生成状態、試行、版、公開状態を所有しない。topic2htmlが保持するLLM秘密はservice発行client credentialだけであり、Z.AI credential、実model、routing、provider retryを所有しない。Nu HTML Checkerは生成HTMLを一時的に検査するinfrastructure dependencyであり、業務データを所有しない。永続化方式と詳細スキーマはDEC-ARCH-001およびFeature Designで決める。LiteLLMの秘密境界はDEC-ARCH-005、Checkerの一時データ境界はDEC-ARCH-004に従う。

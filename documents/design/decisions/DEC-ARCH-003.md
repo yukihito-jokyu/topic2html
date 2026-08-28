@@ -12,7 +12,7 @@ DEC-ARCH-001は信頼済みWebアプリとリレーショナル永続化を、DE
 
 ## 判断基準
 
-1. 管理認証、秘密値、Codex app-server連携をブラウザおよび生成HTMLへ出さない。
+1. 管理認証、秘密値、外部LiteLLM連携をブラウザおよび生成HTMLへ出さない。
 2. 版、公開状態、生成試行、タグ、配置の関係と更新を整合的に保存できる。
 3. 管理・公開・隔離表示というDEC-ARCH-001/002の責務境界を崩さない。
 4. 依存取得、静的検査、単体・結合・ブラウザ検証を開発者とCIで再現できる。
@@ -25,14 +25,14 @@ DEC-ARCH-001は信頼済みWebアプリとリレーショナル永続化を、DE
 
 - 管理画面はNode.js 24.18.0/npm 11、TypeScript、React、Viteでビルドする。Browserに渡るのは画面コードと明示的に公開可能な設定だけとする。
 - リポジトリは`backend/`と`frontend/`をトップレベルで分割する。`backend/`は信頼済みWebアプリだけを、`frontend/`は管理UIのNode.js/TypeScript資産だけを含む。生成HTMLの隔離originは別の実行・配信境界であり、Frontendの静的資産と同一視しない。
-- 信頼済みWebアプリはGo 1.26.5とGin v1.12.0で実行する。GinはHTTPのルーティング、middleware、request/response変換の外側境界に限定する。認証、認可、管理API、公開対象の解決、Codex app-server連携、DB接続をServer側へ置く。
+- 信頼済みWebアプリはGo 1.26.5とGin v1.12.0で実行する。GinはHTTPのルーティング、middleware、request/response変換の外側境界に限定する。認証、認可、管理API、公開対象の解決、外部LiteLLM service client、DB接続をServer側へ置く。
 - Backendは次の4層を明示したClean Architectureを採用する。`cmd/`はcomposition rootとして、設定、repository実装、usecase、handlerを接続して起動するだけとする。
 
 | 層 | 所有する責務 | 許可する内向き依存 | 禁止する責務・依存 |
 | --- | --- | --- | --- |
 | `handler` | Gin routing/middleware、HTTP入出力変換、認証済み主体の受け渡し | `usecase`、`domain`の公開モデル | SQL、外部SDK、設定・秘密値、repositoryの直接利用 |
-| `usecase` | アプリケーション操作、業務フロー、外部I/O port | `domain` | Gin、HTTP、PostgreSQL、Google、Codex app-server、環境変数、repository実装 |
-| `repository` | usecase portの実装、PostgreSQL、Google、Codex app-serverとの外部I/O境界 | `usecase`のport、`domain` | HTTP request/response、Gin、業務フローの制御、handlerへの依存、環境変数の直接読取り |
+| `usecase` | アプリケーション操作、業務フロー、外部I/O port | `domain` | Gin、HTTP、PostgreSQL、Google、LiteLLM HTTP詳細、環境変数、repository実装 |
+| `repository` | usecase portの実装、PostgreSQL、Google、外部LiteLLM service clientとの外部I/O境界 | `usecase`のport、`domain` | HTTP request/response、Gin、業務フローの制御、handlerへの依存、環境変数の直接読取り |
 | `domain` | 業務概念、不変条件、業務規則 | なし | handler、usecase、repository、cmd、フレームワーク、HTTP、DB、外部provider、環境変数 |
 
 許可される依存は`handler → usecase → domain`、`repository → usecase/domain`、`cmd → handler/usecase/repository/domain`だけとする。外部I/Oはusecaseが定義するport経由でrepositoryへ反転させる。Server限定設定は`cmd/`が読み取り・検証し、repositoryやhandlerへconstructor注入する。HTTP request/response、SQL行、OAuth provider型、設定値はdomain/usecaseの公開モデルにしない。具体的なpackage内の型・ファイル・RouteはFeature DesignおよびImplementationで決める。FrontendはBackend内部、PostgreSQL、秘密情報に依存せず、同一originで公開されたHTTP契約だけに依存する。
@@ -43,15 +43,15 @@ DEC-ARCH-001は信頼済みWebアプリとリレーショナル永続化を、DE
 
 | 配置面 | 責務 | 禁止事項 |
 | --- | --- | --- |
-| 信頼済みアプリorigin | 管理画面の配信、Go Server、Google/Codex連携、管理・公開対象の解決 | 生成HTMLを同一DOM・同一originで実行しない。 |
-| 生成HTMLの隔離origin | 解決済みHTMLだけをプレビュー・公開表示する | Cookie、管理API client、Google/Codex/DB資格情報、管理データを持たない。 |
+| 信頼済みアプリorigin | 管理画面の配信、Go Server、Google/LiteLLM連携、管理・公開対象の解決 | 生成HTMLを同一DOM・同一originで実行しない。 |
+| 生成HTMLの隔離origin | 解決済みHTMLだけをプレビュー・公開表示する | Cookie、管理API client、Google/LiteLLM/DB資格情報、管理データを持たない。 |
 | PostgreSQL | 管理データのSystem of Record | Browser・生成HTMLから直接到達させない。 |
 
 - 共通の入口としてTaskを整備し、少なくとも次をCIでも同じ順序で実行する。
   - Frontend: `npm ci`、型検査、Biomeによる整形検査・静的検査、production build、Vitest。
   - Backend: Go Module検証、`gofmt`検査、`golangci-lint`、`go test ./...`、build。
-  - 境界: 実PostgreSQLを使うMigration/Repository結合試験、PlaywrightによるGoogle認可のtest double経由の認可・公開・隔離E2E。通常CIへ実Google/Codex資格情報は渡さない。
-- 構造: Backendの`domain`/`usecase`がGin、PostgreSQL、Google、Codex app-server、環境設定へ直接依存していないこと、`handler`がrepositoryを直接利用していないこと、repositoryがhandlerへ依存していないことを、依存検査または同等の静的検査で確認する。Gin経由のrequest/response変換はhandlerのHTTPテストで確認する。
+  - 境界: 実PostgreSQLを使うMigration/Repository結合試験、PlaywrightによるGoogle認可のtest double経由の認可・公開・隔離E2E。通常CIへ実Google/外部LiteLLM資格情報は渡さない。
+- 構造: Backendの`domain`/`usecase`がGin、PostgreSQL、Google、LiteLLM HTTP詳細、環境設定へ直接依存していないこと、`handler`がrepositoryを直接利用していないこと、repositoryがhandlerへ依存していないことを、依存検査または同等の静的検査で確認する。Gin経由のrequest/response変換はhandlerのHTTPテストで確認する。
 
 **利点:** 利用者が指定したGinをHTTP境界へ限定し、秘密をGo Server側へ閉じたまま、Backendの業務規則を外部技術から分離できる。Frontend/Backendの責務が明確になり、関係データとBrowser境界を検証できる。
 
@@ -83,7 +83,7 @@ GoまたはNodeの1プロセスとSQLiteで開始し、DB ServerやMigrationの�
 
 **選択肢Aを採用する。**
 
-この決定は、実行時の責務、リポジトリ境界、Backendの依存方向、依存固定・検証の共通基盤だけを決める。個別Route、テーブル/列、Googleログイン画面、session cookieやCSRFの具体方式、Codex app-serverの接続プロトコル、隔離originの具体Host/Header/sandbox、Hosting事業者、Backendの個別package/file構成は後続のFeature Designまたは別Decisionで決める。
+この決定は、実行時の責務、リポジトリ境界、Backendの依存方向、依存固定・検証の共通基盤だけを決める。個別Route、テーブル/列、Googleログイン画面、session cookieやCSRFの具体方式、外部LiteLLM serviceのclient契約、隔離originの具体Host/Header/sandbox、Hosting事業者、Backendの個別package/file構成は後続のFeature Designまたは別Decisionで決める。
 
 ## 承認後の影響
 
@@ -91,11 +91,11 @@ GoまたはNodeの1プロセスとSQLiteで開始し、DB ServerやMigrationの�
 - FEAT-002〜005はPostgreSQL、Go/Gin Backend、React Frontend、隔離originという同じ責務境界を利用する。各Feature Designは、必要なdomain規則、usecase、外部portとrepository実装、handlerのHTTP変換を対応付け、禁止依存を確認する。
 - 既存の初期Go Serverを`backend/`へ移行し、GinおよびClean Architectureの境界へ適合させる作業は、実装前レビューを経た専用の構造移行Taskとして扱う。既存の認証設定・Google境界の安全要件を後退させない。
 - Task分解では、具体のfile path・関数名・framework APIを固定せず、承認済みの技術制約に沿う実装責務と受け入れ基準だけを記載する。
-- 実Google/Codexへの接続確認は、秘密を隔離できる専用環境のsmoke testに限定し、通常CIではtest doubleを使用する。
+- 実Googleと外部LiteLLMサービスへの接続確認は、秘密を隔離できる専用環境のsmoke testに限定し、通常CIではtest doubleを使用する。
 
 ## 見直し条件
 
-- Codex app-serverがGo Serverから安定して接続できないことが一次資料または試作で判明した場合。
+- 外部LiteLLMサービスのclient契約へGo Serverから安定して接続できないことが一次資料または試作で判明した場合。
 - PostgreSQLの容量・性能・運用条件が初期リリースの前提と合わない場合。
 - DEC-ARCH-002の別origin隔離を、この配置でBrowser E2Eにより検証できない場合。
 - ユーザーがHosting、対応環境、組織標準の技術基盤を別途指定した場合。
