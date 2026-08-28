@@ -18,6 +18,11 @@ host/orchestratorが提供するevent ledgerに対し、`prepare-receipt`→`bin
 
 verification eventは`capture_command.py`がexclusive-createしたraw evidenceのpath/digestを持つ。receipt封印時にargv、exit、root-relative cwd、git revision、evidence digestを再検査し、実装headと一致しない結果をpassにしない。
 
+session evidenceはschema v1をplanning-ready互換入力として維持し、schema v2はOS一時領域の同一envelopeからcurrent-session-onlyのTask/Feature投影を導出する。v2は全8工程の順序・参照・retry、active `CODEX_SESSION_ID`、canonical/repository、Git ancestry/blob、raw evidenceの所有者・mode・symlink・実行情報をfail-closedに検査する。出力は`*_in_current_session`と`session_completed_features`だけを導出し、repository内のsession evidence/output、host receipt、ledger、durable gateを拒否する。
+
+実装changed pathsのうちGit treeから削除されたpathは、削除pathの意味論を未提供のためv2では拒否する。
+失敗・変更要求・判断待ち・superseded eventは履歴として保持し、retry後の最新successful chainだけをcurrent-session投影へ反映する。
+
 receiptは、review・承認結果とその時点の成果物を結び、後のAI誤操作や古い結果の再利用を検出する。`trusted/ledger.json`はtest fixtureであり、本番の信頼根拠ではない。本番ではhost/orchestratorからworkspace外event storeを注入する。hostの署名済みevent APIがない場合は誤操作検出までであり、project外からの改ざん不可を暗号学的に証明するものではない。
 
 ```sh

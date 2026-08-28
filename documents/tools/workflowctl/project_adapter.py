@@ -9,11 +9,14 @@ import os
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import BinaryIO
+from typing import Any
 
 import workflowctl as engine
 
@@ -50,6 +53,90 @@ SESSION_EVIDENCE_EVENTS = (
     ("feature-assurance-implementability", "pass"),
     ("human-approval", "approved"),
 )
+
+# schema v1 is intentionally kept as the planning-only compatibility input above.
+# The richer, non-durable session projection has its own schema and validator.
+SESSION_EVIDENCE_V2_ROOT_KEYS = {
+    "canonical_digest",
+    "events",
+    "repository",
+    "schema_version",
+    "session_id",
+}
+SESSION_EVIDENCE_V2_ROOT_OPTIONAL_KEYS = {
+    "checkpoint_canonical_digest", "checkpoint_handoff_digest", "checkpoint_handoff_digests",
+    "checkpoint_revision", "feature_id", "handoff_digest", "handoff_digests",
+}
+SESSION_EVIDENCE_V2_EVENT_TYPES = (
+    "feature-design",
+    "feature-assurance-provenance",
+    "feature-assurance-implementability",
+    "human-approval",
+    "preflight",
+    "implementation",
+    "verification",
+    "conformance",
+)
+SESSION_EVIDENCE_V2_OUTCOMES = {
+    "feature-design": {"completed", "failed", "decision_required", "superseded"},
+    "feature-assurance-provenance": {"pass", "changes_requested", "decision_required", "superseded"},
+    "feature-assurance-implementability": {"pass", "changes_requested", "decision_required", "superseded"},
+    "human-approval": {"approved", "rejected", "decision_required", "superseded"},
+    "preflight": {"pass", "failed", "decision_required", "superseded"},
+    "implementation": {"completed", "observed", "failed", "rolled_back", "superseded"},
+    "verification": {"pass", "failed", "superseded"},
+    "conformance": {"pass", "failed", "changes_requested", "decision_required", "superseded"},
+}
+SESSION_EVIDENCE_V2_REFERENCES = {
+    "feature-assurance-provenance": (("design_event_id", "feature-design"),),
+    "feature-assurance-implementability": (
+        ("design_event_id", "feature-design"),
+        ("provenance_event_id", "feature-assurance-provenance"),
+    ),
+    "human-approval": (
+        ("provenance_event_id", "feature-assurance-provenance"),
+        ("implementability_event_id", "feature-assurance-implementability"),
+    ),
+    "preflight": (("approval_event_id", "human-approval"),),
+    "implementation": (("preflight_event_id", "preflight"),),
+    "verification": (("implementation_event_id", "implementation"),),
+    "conformance": (
+        ("implementation_event_id", "implementation"),
+        ("verification_event_id", "verification"),
+    ),
+}
+SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS = {
+    "approval_event_id", "base_revision", "canonical_digest", "changed_paths", "conversation_message_id",
+    "current_blob_digests", "current_revision", "design_event_id", "evidence",
+    "feature_id", "head_blob_digests", "head_revision", "id", "identity",
+    "implementation_event_id", "implementability_event_id", "outcome", "preflight_event_id",
+    "provenance_event_id", "sequence", "session_id", "subject_id",
+    "source", "supersedes", "tool_version", "type", "verification_event_id", "workflow_sequence",
+}
+SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS = {
+    "canonical_digest", "id", "identity", "outcome", "sequence", "session_id", "type",
+    "feature_id", "subject_id", "workflow_sequence",
+}
+SESSION_EVIDENCE_V2_EVENT_KEYS_BY_TYPE = {
+    "feature-design": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS,
+    "feature-assurance-provenance": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"design_event_id"},
+    "feature-assurance-implementability": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"design_event_id", "provenance_event_id"},
+    "human-approval": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"provenance_event_id", "implementability_event_id", "conversation_message_id", "source"},
+    "preflight": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"approval_event_id"},
+    "implementation": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"preflight_event_id", "base_revision", "head_revision", "current_revision", "changed_paths", "head_blob_digests", "current_blob_digests"},
+    "verification": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"implementation_event_id", "evidence", "tool_version"},
+    "conformance": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"implementation_event_id", "verification_event_id"},
+}
+SESSION_EVIDENCE_V2_SUCCESS_OUTCOMES = {
+    "feature-design": "completed",
+    "feature-assurance-provenance": "pass",
+    "feature-assurance-implementability": "pass",
+    "human-approval": "approved",
+    "preflight": "pass",
+    "implementation": {"completed", "observed"},
+    "verification": "pass",
+    "conformance": "pass",
+}
 
 
 class SessionGateNotSatisfied(ValueError):
@@ -119,6 +206,8 @@ def validate_session_event_shape(event: object, index: int) -> dict[str, object]
 
 def session_evidence_status(root: Path, evidence_path: Path) -> dict[str, object]:
     value = engine.load_json(evidence_path)
+    if value.get("schema_version") == 2:
+        return session_evidence_status_v2(root, evidence_path)
     if set(value) != SESSION_EVIDENCE_ROOT_KEYS:
         missing = sorted(SESSION_EVIDENCE_ROOT_KEYS - set(value))
         extra = sorted(set(value) - SESSION_EVIDENCE_ROOT_KEYS)
@@ -219,6 +308,677 @@ def session_evidence_status(root: Path, evidence_path: Path) -> dict[str, object
                 }
             }
         },
+    }
+
+
+def _session_v2_subject(event: dict[str, Any]) -> str:
+    subject = event.get("subject_id", event.get("feature_id"))
+    if not isinstance(subject, str) or not (TASK_ID.fullmatch(subject) or FEATURE_ID.fullmatch(subject)):
+        raise SessionGateNotSatisfied("session evidence event subject_id is invalid")
+    feature_id = event.get("feature_id")
+    if feature_id is not None and (not isinstance(feature_id, str) or not FEATURE_ID.fullmatch(feature_id)):
+        raise SessionGateNotSatisfied("session evidence event feature_id is invalid")
+    if feature_id is not None and (subject.startswith("FEAT-") and subject != feature_id or subject.startswith("TASK-") and f"FEAT-{subject[5:8]}" != feature_id):
+        raise SessionGateNotSatisfied("session evidence event subject_id and feature_id disagree")
+    return subject
+
+
+def _session_v2_feature(event: dict[str, Any]) -> str:
+    subject = _session_v2_subject(event)
+    return subject if subject.startswith("FEAT-") else f"FEAT-{subject[5:8]}"
+
+
+def _session_v2_is_current_success(
+    event: dict[str, Any],
+    latest: dict[tuple[str, str], dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+    seen: set[str] | None = None,
+) -> bool:
+    """Return true only for the latest successful event and its latest chain."""
+    event_type = str(event["type"])
+    subject = _session_v2_subject(event)
+    if latest.get((event_type, subject)) is not event:
+        return False
+    expected = SESSION_EVIDENCE_V2_SUCCESS_OUTCOMES[event_type]
+    if event.get("outcome") != expected and not (isinstance(expected, set) and event.get("outcome") in expected):
+        return False
+    path = set() if seen is None else seen
+    if event["id"] in path:
+        return False
+    path.add(event["id"])
+    try:
+        for field, expected_type in SESSION_EVIDENCE_V2_REFERENCES.get(event_type, ()):
+            upstream = by_id.get(str(event.get(field)))
+            if upstream is None or upstream.get("type") != expected_type:
+                return False
+            if not _session_v2_is_current_success(upstream, latest, by_id, path):
+                return False
+        return True
+    finally:
+        path.remove(event["id"])
+
+
+def _run_git(root: Path, *argv: str) -> str:
+    result = subprocess.run(
+        ["git", *argv],
+        cwd=root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SessionGateNotSatisfied(f"git observation failed: git {' '.join(argv)}")
+    return result.stdout.strip()
+
+
+def _git_tree_digest(root: Path, revision: str, paths: set[str]) -> str:
+    value = hashlib.sha256()
+    for relative in sorted(paths):
+        result = subprocess.run(
+            ["git", "show", f"{revision}:{relative}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise SessionGateNotSatisfied(f"checkpoint tree path is unavailable: {relative}")
+        value.update(relative.encode())
+        value.update(b"\0")
+        value.update(result.stdout)
+        value.update(b"\0")
+    return "sha256:" + value.hexdigest()
+
+
+def _validate_session_v2_implementation(
+    root: Path,
+    event: dict[str, Any],
+    *,
+    latest_for_task: bool,
+    head_required: bool,
+) -> None:
+    revisions = [event.get(name) for name in ("base_revision", "head_revision", "current_revision")]
+    if not all(isinstance(value, str) and value for value in revisions):
+        raise SessionGateNotSatisfied("implementation revision evidence is incomplete")
+    base, head, current = (str(value) for value in revisions)
+    if _run_git(root, "rev-parse", "--verify", f"{base}^{{commit}}") != base:
+        raise SessionGateNotSatisfied("implementation base revision is not a repository commit")
+    if _run_git(root, "rev-parse", "--verify", f"{head}^{{commit}}") != head:
+        raise SessionGateNotSatisfied("implementation head revision is not a repository commit")
+    if _run_git(root, "rev-parse", "--verify", f"{current}^{{commit}}") != current:
+        raise SessionGateNotSatisfied("implementation current revision is not a repository commit")
+    repository_head = _run_git(root, "rev-parse", "HEAD")
+    if head_required and (repository_head != current or current != head):
+        raise SessionGateNotSatisfied("latest implementation current revision is not the observed head")
+    if not head_required:
+        descendant = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", head, repository_head],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if descendant.returncode != 0:
+            raise SessionGateNotSatisfied("historical implementation head is not an ancestor of current HEAD")
+    current_descendant = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", head, current],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if current_descendant.returncode != 0:
+        raise SessionGateNotSatisfied("implementation current revision is not descended from head")
+    if _run_git(root, "status", "--porcelain=v1"):
+        raise SessionGateNotSatisfied("repository has changed after the implementation head observation")
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", base, head],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if ancestor.returncode != 0:
+        raise SessionGateNotSatisfied("implementation base is not an ancestor of head")
+
+    changed = event.get("changed_paths")
+    if not isinstance(changed, list) or not changed or not all(isinstance(path, str) and path for path in changed):
+        raise SessionGateNotSatisfied("implementation changed_paths is malformed")
+    if len(changed) != len(set(changed)) or any(Path(path).is_absolute() or ".." in Path(path).parts for path in changed):
+        raise SessionGateNotSatisfied("implementation changed_paths contains an unsafe path")
+    observed = _run_git(root, "diff", "--name-only", f"{base}..{head}").splitlines()
+    if sorted(changed) != sorted(observed):
+        raise SessionGateNotSatisfied("implementation changed_paths does not match git diff")
+
+    digests = event.get("head_blob_digests")
+    current_digests = event.get("current_blob_digests")
+    if not isinstance(digests, dict) or not isinstance(current_digests, dict):
+        raise SessionGateNotSatisfied("implementation head/current blob digests are required")
+    if set(digests) != set(changed) or set(current_digests) != set(changed):
+        raise SessionGateNotSatisfied("implementation blob digest paths do not match changed_paths")
+    for relative in changed:
+        target = root / relative
+        if target.is_symlink():
+            raise SessionGateNotSatisfied(f"implementation changed path is a symlink: {relative}")
+        head_bytes = subprocess.run(
+            ["git", "show", f"{head}:{relative}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if head_bytes.returncode != 0:
+            raise SessionGateNotSatisfied(f"implementation head blob is unavailable: {relative}")
+        head_digest = "sha256:" + hashlib.sha256(head_bytes.stdout).hexdigest()
+        if not target.is_file():
+            raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
+        observed_tree = subprocess.run(
+            ["git", "show", f"{repository_head}:{relative}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if observed_tree.returncode != 0:
+            raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
+        current_digest = "sha256:" + hashlib.sha256(observed_tree.stdout).hexdigest()
+        if digests.get(relative) != head_digest or current_digests.get(relative) != current_digest or head_digest != current_digest:
+            raise SessionGateNotSatisfied(f"implementation blob changed after head observation: {relative}")
+
+
+def _regular_temp_file(path: Path, root: Path) -> None:
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    lexical = path.absolute()
+    cursor = lexical
+    while cursor != temp_root and temp_root in cursor.parents:
+        try:
+            if stat.S_ISLNK(cursor.lstat().st_mode):
+                raise SessionGateNotSatisfied("temporary evidence path may not use symlinked ancestors")
+        except FileNotFoundError:
+            pass
+        cursor = cursor.parent
+    candidate = path.resolve(strict=False)
+    if candidate == root.resolve() or root.resolve() in candidate.parents:
+        raise SessionGateNotSatisfied("session evidence raw output cannot be inside the repository")
+    if candidate != temp_root and temp_root not in candidate.parents:
+        raise SessionGateNotSatisfied("raw verification evidence must be under the OS temporary root")
+    cursor = candidate
+    while cursor != temp_root:
+        try:
+            info = cursor.lstat()
+        except OSError as error:
+            raise SessionGateNotSatisfied(f"raw verification evidence is unavailable: {path}") from error
+        if stat.S_ISLNK(info.st_mode):
+            raise SessionGateNotSatisfied("raw verification evidence may not use symlinks")
+        if cursor != candidate and cursor != temp_root and stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) != 0o700:
+            raise SessionGateNotSatisfied("raw verification evidence directories must be mode 0700")
+        cursor = cursor.parent
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise SessionGateNotSatisfied("raw verification evidence must be a regular file")
+    owner = os.geteuid() if hasattr(os, "geteuid") else os.getuid()
+    if info.st_uid != owner:
+        raise SessionGateNotSatisfied("raw verification evidence owner does not match the active user")
+    if stat.S_IMODE(info.st_mode) != 0o600:
+        raise SessionGateNotSatisfied("raw verification evidence mode must be 0600")
+
+
+def _validate_session_v2_raw(root: Path, session_id: str, implementation: dict[str, Any], event: dict[str, Any]) -> None:
+    entries = event.get("evidence")
+    if not isinstance(entries, list) or not entries:
+        raise SessionGateNotSatisfied("verification raw evidence is required")
+    entry_paths: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"digest", "path"} or not isinstance(entry.get("path"), str) or not Path(str(entry["path"])).is_absolute() or not SHA256.fullmatch(str(entry.get("digest", ""))):
+            raise SessionGateNotSatisfied("verification raw evidence reference is malformed")
+        path = Path(str(entry["path"]))
+        if str(path) in entry_paths:
+            raise SessionGateNotSatisfied("verification raw evidence paths must be unique")
+        entry_paths.add(str(path))
+        _regular_temp_file(path, root)
+        if digest(path) != entry["digest"]:
+            raise SessionGateNotSatisfied("verification raw evidence digest mismatch")
+        raw = engine.load_json(path)
+        expected_raw_keys = {
+            "argv", "comparison_excludes", "comparison_projection_sha256", "cwd", "duration_ms",
+            "ended_at", "environment", "exit_code", "input_digests", "repository", "revision",
+            "schema_version", "session_id", "started_at", "stderr_sha256", "stdout_sha256",
+        }
+        if set(raw) != expected_raw_keys or raw.get("schema_version") != 1:
+            raise SessionGateNotSatisfied("raw verification evidence schema is not the capture schema")
+        if not isinstance(raw.get("duration_ms"), int) or isinstance(raw["duration_ms"], bool) or raw["duration_ms"] < 0:
+            raise SessionGateNotSatisfied("raw verification evidence duration is malformed")
+        for field in ("started_at", "ended_at"):
+            if not isinstance(raw.get(field), str):
+                raise SessionGateNotSatisfied("raw verification evidence timestamp is malformed")
+            try:
+                datetime.fromisoformat(raw[field])
+            except ValueError as error:
+                raise SessionGateNotSatisfied("raw verification evidence timestamp is malformed") from error
+        if not isinstance(raw.get("comparison_excludes"), list) or not all(isinstance(item, str) for item in raw["comparison_excludes"]):
+            raise SessionGateNotSatisfied("raw verification evidence comparison exclusions are malformed")
+        environment = raw.get("environment") if isinstance(raw.get("environment"), dict) else raw
+        expected_environment_keys = {
+            "cwd", "execution_identity", "git_dirty", "git_revision", "git_status_sha256",
+            "git_untracked", "platform", "python", "repository", "root_relative_cwd",
+            "session_id", "tool_version",
+        }
+        if set(environment) != expected_environment_keys:
+            raise SessionGateNotSatisfied("raw verification evidence environment schema is malformed")
+        raw_session = raw.get("session_id", environment.get("session_id"))
+        raw_repository = raw.get("repository", environment.get("repository"))
+        raw_cwd = raw.get("cwd", environment.get("cwd"))
+        raw_revision = raw.get("revision", environment.get("git_revision"))
+        raw_argv = raw.get("argv")
+        raw_exit = raw.get("exit_code")
+        if raw.get("cwd") != root.resolve().as_posix() or raw.get("repository") != root.resolve().as_posix() or raw.get("session_id") != session_id or raw.get("revision") != implementation.get("head_revision"):
+            raise SessionGateNotSatisfied("raw verification evidence top-level binding mismatch")
+        if raw_session != raw.get("session_id") or raw_repository != raw.get("repository") or raw_cwd != raw.get("cwd") or raw_revision != raw.get("revision"):
+            raise SessionGateNotSatisfied("raw verification duplicate bindings disagree")
+        if environment.get("session_id") != raw.get("session_id") or environment.get("repository") != raw.get("repository") or environment.get("cwd") != raw.get("cwd") or environment.get("git_revision") != raw.get("revision"):
+            raise SessionGateNotSatisfied("raw verification environment bindings disagree")
+        if raw_session != session_id or raw_repository != root.resolve().as_posix():
+            raise SessionGateNotSatisfied("raw verification evidence session/repository mismatch")
+        if raw_cwd not in {root.resolve().as_posix(), "."} and environment.get("root_relative_cwd") != ".":
+            raise SessionGateNotSatisfied("raw verification evidence cwd mismatch")
+        if raw_revision != implementation.get("head_revision"):
+            raise SessionGateNotSatisfied("raw verification evidence revision mismatch")
+        if environment.get("git_dirty") is True or environment.get("git_untracked") is True:
+            raise SessionGateNotSatisfied("raw verification evidence was captured from a changed repository")
+        if not isinstance(environment.get("git_dirty"), bool) or not isinstance(environment.get("git_untracked"), bool):
+            raise SessionGateNotSatisfied("raw verification evidence Git status flags are malformed")
+        if not isinstance(raw.get("input_digests"), dict) or any(
+            not isinstance(key, str) or Path(key).is_absolute() or not SHA256.fullmatch(str(value))
+            for key, value in raw["input_digests"].items()
+        ):
+            raise SessionGateNotSatisfied("raw verification evidence input digests are malformed")
+        for relative, expected_digest in raw["input_digests"].items():
+            try:
+                input_path = engine.safe_path(root, relative)
+            except engine.PrototypeError as error:
+                raise SessionGateNotSatisfied("raw verification input path escapes the repository") from error
+            if input_path.is_symlink() or not input_path.is_file() or digest(input_path) != expected_digest:
+                raise SessionGateNotSatisfied("raw verification evidence input digest changed")
+        if not SHA256.fullmatch(str(raw.get("stdout_sha256"))) or not SHA256.fullmatch(str(raw.get("stderr_sha256"))) or not SHA256.fullmatch(str(raw.get("comparison_projection_sha256"))) or not SHA256.fullmatch(str(environment.get("git_status_sha256"))):
+            raise SessionGateNotSatisfied("raw verification evidence output/status digests are malformed")
+        projection = {key: raw[key] for key in raw if key not in {"duration_ms", "ended_at", "started_at", "comparison_excludes", "comparison_projection_sha256"}}
+        projection["environment"] = {key: value for key, value in projection["environment"].items() if key != "cwd"}
+        projection["input_digests"] = {
+            str(engine.safe_path(root, relative).relative_to(root)): expected
+            for relative, expected in raw["input_digests"].items()
+        }
+        projection_digest = "sha256:" + hashlib.sha256(json.dumps(projection, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if raw.get("comparison_projection_sha256") != projection_digest:
+            raise SessionGateNotSatisfied("raw verification evidence comparison projection changed")
+        current_status = subprocess.run(["git", "status", "--porcelain=v1"], cwd=root, capture_output=True, check=False)
+        if "sha256:" + hashlib.sha256(current_status.stdout).hexdigest() != environment.get("git_status_sha256"):
+            raise SessionGateNotSatisfied("raw verification evidence git status changed")
+        identity = environment.get("execution_identity")
+        if not isinstance(identity, dict) or set(identity) != {"effective_uid", "uid", "user"}:
+            raise SessionGateNotSatisfied("raw verification evidence execution identity is malformed")
+        owner = os.geteuid() if hasattr(os, "geteuid") else os.getuid()
+        if identity.get("effective_uid") != owner or identity.get("uid") != os.getuid() or identity.get("user") != __import__("getpass").getuser():
+            raise SessionGateNotSatisfied("raw verification evidence execution identity changed")
+        if not isinstance(environment.get("tool_version"), str) or not environment["tool_version"]:
+            raise SessionGateNotSatisfied("raw verification evidence tool version is missing")
+        if event.get("tool_version") is not None and event["tool_version"] != environment["tool_version"]:
+            raise SessionGateNotSatisfied("raw verification evidence tool version mismatch")
+        if not isinstance(raw_argv, list) or not raw_argv or not all(isinstance(arg, str) and arg for arg in raw_argv):
+            raise SessionGateNotSatisfied("raw verification evidence argv is malformed")
+        if not isinstance(raw_exit, int) or isinstance(raw_exit, bool):
+            raise SessionGateNotSatisfied("raw verification evidence exit_code is malformed")
+        if event.get("outcome") == "pass" and raw_exit != 0:
+            raise SessionGateNotSatisfied("passing verification requires exit_code 0")
+        if event.get("outcome") == "failed" and raw_exit == 0:
+            raise SessionGateNotSatisfied("failed verification requires a nonzero exit_code")
+
+
+def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, object]:
+    """Derive a current-session-only projection from a schema v2 envelope.
+
+    This function deliberately does not read or write host receipts/ledgers and does
+    not authorize durable implementation gates.
+    """
+    _regular_temp_file(evidence_path, root)
+    value = engine.load_json(evidence_path)
+    if not set(value) <= SESSION_EVIDENCE_V2_ROOT_KEYS | SESSION_EVIDENCE_V2_ROOT_OPTIONAL_KEYS or not SESSION_EVIDENCE_V2_ROOT_KEYS <= set(value):
+        raise engine.PrototypeError("session evidence v2 root keys mismatch")
+    if value.get("schema_version") != 2:
+        raise engine.PrototypeError("session evidence v2 schema_version must be 2")
+    repository = require_session_string(value.get("repository"), "repository")
+    session_id = require_session_string(value.get("session_id"), "session_id")
+    canonical_digest = require_session_string(value.get("canonical_digest"), "canonical_digest")
+    if SHA256.fullmatch(canonical_digest) is None or repository != root.resolve().as_posix():
+        raise SessionGateNotSatisfied("session evidence repository or canonical digest is invalid")
+    active_session = os.environ.get("CODEX_SESSION_ID")
+    if not active_session or session_id != active_session:
+        raise SessionGateNotSatisfied("session evidence does not belong to the active host session")
+    raw_events = value.get("events")
+    if not isinstance(raw_events, list) or not raw_events:
+        raise engine.PrototypeError("session evidence v2 events must be a non-empty array")
+
+    events: list[dict[str, Any]] = []
+    ids: set[str] = set()
+    by_id: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(raw_events):
+        if not isinstance(raw, dict):
+            raise engine.PrototypeError(f"session evidence v2 events[{index}] must be an object")
+        if not set(raw) <= SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS:
+            raise engine.PrototypeError(f"session evidence v2 events[{index}] contains unknown fields")
+        required = {"canonical_digest", "id", "identity", "outcome", "sequence", "session_id", "type"}
+        if not required <= set(raw):
+            raise engine.PrototypeError(f"session evidence v2 events[{index}] is missing required fields")
+        event = dict(raw)
+        event_type = event.get("type")
+        if event_type not in SESSION_EVIDENCE_V2_EVENT_TYPES:
+            raise SessionGateNotSatisfied(f"unsupported session evidence event type: {event_type}")
+        exact_keys = SESSION_EVIDENCE_V2_EVENT_KEYS_BY_TYPE[event_type]
+        if set(event) != exact_keys and set(event) != exact_keys | {"supersedes"}:
+            raise engine.PrototypeError(f"session evidence v2 {event_type} event keys are not exact")
+        if not isinstance(event.get("outcome"), str) or event.get("outcome") not in SESSION_EVIDENCE_V2_OUTCOMES[event_type]:
+            raise SessionGateNotSatisfied(f"invalid outcome for session evidence event: {event_type}")
+        if not isinstance(event.get("feature_id"), str):
+            raise SessionGateNotSatisfied(f"{event_type} requires feature_id")
+        if event_type in {"preflight", "implementation", "verification", "conformance"} and not isinstance(event.get("subject_id"), str):
+            raise SessionGateNotSatisfied(f"{event_type} requires a Task subject_id")
+        if event_type == "verification" and (not isinstance(event.get("evidence"), list) or not isinstance(event.get("tool_version"), str) or not event["tool_version"]):
+            raise SessionGateNotSatisfied("verification requires raw evidence and tool_version")
+        if event_type == "human-approval":
+            if not isinstance(event.get("conversation_message_id"), str) or not event["conversation_message_id"] or event.get("source") != "platform-human-event":
+                raise SessionGateNotSatisfied("human approval host observation reference is required")
+        if not isinstance(event.get("id"), str) or not event["id"] or event["id"] in ids:
+            raise SessionGateNotSatisfied("session evidence event IDs must be unique")
+        if not isinstance(event.get("identity"), str) or not event["identity"]:
+            raise engine.PrototypeError("session evidence event identity is malformed")
+        if event.get("session_id") != session_id or event.get("canonical_digest") != canonical_digest:
+            raise SessionGateNotSatisfied("session evidence event envelope binding mismatch")
+        if not isinstance(event.get("sequence"), int) or isinstance(event["sequence"], bool) or event["sequence"] <= 0:
+            raise SessionGateNotSatisfied("session evidence event sequence is malformed")
+        if "workflow_sequence" in event and (not isinstance(event["workflow_sequence"], int) or isinstance(event["workflow_sequence"], bool) or event["workflow_sequence"] <= 0):
+            raise SessionGateNotSatisfied("session evidence workflow_sequence is malformed")
+        _session_v2_subject(event)
+        ids.add(event["id"])
+        events.append(event)
+        by_id[event["id"]] = event
+    workflow_sequences = [event.get("workflow_sequence", index + 1) for index, event in enumerate(events)]
+    if len(set(workflow_sequences)) != len(workflow_sequences) or workflow_sequences != sorted(workflow_sequences):
+        raise SessionGateNotSatisfied("session evidence event order is not monotonic")
+    if any("workflow_sequence" in event for event in events) and workflow_sequences != list(range(1, len(events) + 1)):
+        raise SessionGateNotSatisfied("session evidence workflow_sequence contains a branch or gap")
+    features = {_session_v2_feature(event) for event in events}
+    if "feature_id" in value and (not isinstance(value["feature_id"], str) or value["feature_id"] not in features):
+        raise SessionGateNotSatisfied("envelope feature_id does not match its events")
+    inventory = {str(item["feature_id"]): item for item in feature_inventory(root)}
+    if not features <= set(inventory):
+        raise SessionGateNotSatisfied("session evidence references a feature absent from the repository")
+    scope = sorted({path for feature in features for path in canonical_scope(root, feature)})
+    if engine.subject_digest(root, scope) != canonical_digest:
+        raise SessionGateNotSatisfied("canonical digest does not match current repository content")
+    checkpoint = value.get("checkpoint_revision")
+    if not isinstance(checkpoint, str) or not checkpoint:
+        raise SessionGateNotSatisfied("session evidence checkpoint revision is required")
+    checkpoint_observed = _run_git(root, "rev-parse", "--verify", f"{checkpoint}^{{commit}}")
+    if checkpoint_observed != checkpoint:
+        raise SessionGateNotSatisfied("session evidence checkpoint revision is not current repository history")
+    current_head = _run_git(root, "rev-parse", "HEAD")
+    checkpoint_ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", checkpoint, current_head],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if checkpoint_ancestor.returncode != 0:
+        raise SessionGateNotSatisfied("planning checkpoint is not an ancestor of current HEAD")
+    checkpoint_canonical = value.get("checkpoint_canonical_digest")
+    if not isinstance(checkpoint_canonical, str) or checkpoint_canonical != _git_tree_digest(root, checkpoint, set(scope)):
+        raise SessionGateNotSatisfied("planning checkpoint canonical bytes do not match")
+    if checkpoint_canonical != canonical_digest:
+        raise SessionGateNotSatisfied("planning checkpoint canonical digest is stale")
+    handoff_digests = value.get("handoff_digests")
+    if generate_handoffs(root, check=True) != 0:
+        raise SessionGateNotSatisfied("session evidence handoff is stale or missing")
+    if handoff_digests is None:
+        handoff_digest = value.get("handoff_digest")
+        if not isinstance(handoff_digest, str) or SHA256.fullmatch(handoff_digest) is None or len(features) != 1:
+            raise SessionGateNotSatisfied("session evidence handoff digest is required")
+        feature_id = next(iter(features))
+        handoff_path = documents_root(root) / "features" / feature_id / "implementation-handoff.json"
+        if not handoff_path.is_file() or digest(handoff_path) != handoff_digest:
+            raise SessionGateNotSatisfied("session evidence handoff digest does not match current handoff")
+    elif not isinstance(handoff_digests, dict) or set(handoff_digests) != features:
+        raise SessionGateNotSatisfied("session evidence handoff_digests must cover the envelope features")
+    else:
+        for feature_id, handoff_digest in handoff_digests.items():
+            handoff_path = documents_root(root) / "features" / feature_id / "implementation-handoff.json"
+            if not isinstance(handoff_digest, str) or SHA256.fullmatch(handoff_digest) is None or not handoff_path.is_file() or digest(handoff_path) != handoff_digest:
+                raise SessionGateNotSatisfied("session evidence handoff digest does not match current handoff")
+    checkpoint_handoff_digests = value.get("checkpoint_handoff_digests")
+    if checkpoint_handoff_digests is None:
+        checkpoint_handoff_digest = value.get("checkpoint_handoff_digest")
+        if len(features) != 1 or not isinstance(checkpoint_handoff_digest, str) or SHA256.fullmatch(checkpoint_handoff_digest) is None:
+            raise SessionGateNotSatisfied("planning checkpoint handoff digest is required")
+        feature_id = next(iter(features))
+        handoff_relative = f"{documents_root(root).relative_to(root).as_posix()}/features/{feature_id}/implementation-handoff.json"
+        checkpoint_handoff = subprocess.run(
+            ["git", "show", f"{checkpoint}:{handoff_relative}"], cwd=root, capture_output=True, check=False
+        )
+        if checkpoint_handoff.returncode != 0 or "sha256:" + hashlib.sha256(checkpoint_handoff.stdout).hexdigest() != checkpoint_handoff_digest:
+            raise SessionGateNotSatisfied("planning checkpoint handoff bytes do not match")
+    elif not isinstance(checkpoint_handoff_digests, dict) or set(checkpoint_handoff_digests) != features:
+        raise SessionGateNotSatisfied("checkpoint_handoff_digests must cover the envelope features")
+    else:
+        for feature_id, expected in checkpoint_handoff_digests.items():
+            if not isinstance(expected, str) or SHA256.fullmatch(expected) is None:
+                raise SessionGateNotSatisfied("planning checkpoint handoff digest is malformed")
+            handoff_relative = f"{documents_root(root).relative_to(root).as_posix()}/features/{feature_id}/implementation-handoff.json"
+            checkpoint_handoff = subprocess.run(
+                ["git", "show", f"{checkpoint}:{handoff_relative}"], cwd=root, capture_output=True, check=False
+            )
+            if checkpoint_handoff.returncode != 0 or "sha256:" + hashlib.sha256(checkpoint_handoff.stdout).hexdigest() != expected:
+                raise SessionGateNotSatisfied("planning checkpoint handoff bytes do not match")
+    if checkpoint_handoff_digests is None:
+        current_handoff = handoff_digest if handoff_digests is None else handoff_digests[next(iter(features))]
+        if checkpoint_handoff_digest != current_handoff:
+            raise SessionGateNotSatisfied("planning checkpoint handoff digest is stale")
+    elif handoff_digests is None:
+        if len(features) != 1 or checkpoint_handoff_digests[next(iter(features))] != handoff_digest:
+            raise SessionGateNotSatisfied("planning checkpoint handoff digest is stale")
+    elif any(checkpoint_handoff_digests[feature_id] != handoff_digests.get(feature_id) for feature_id in features):
+        raise SessionGateNotSatisfied("planning checkpoint handoff digest is stale")
+
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for event in events:
+        subject = _session_v2_subject(event)
+        key = (str(event["type"]), subject)
+        previous = latest.get(key)
+        expected_sequence = 1 if previous is None else int(previous["sequence"]) + 1
+        if event["sequence"] != expected_sequence:
+            raise SessionGateNotSatisfied("retry sequence must be monotonic per event subject")
+        if "supersedes" in event and (not isinstance(event.get("supersedes"), str) or not event["supersedes"]):
+            raise SessionGateNotSatisfied("supersedes must be a non-empty event ID")
+        if previous is None and event.get("supersedes") is not None:
+            raise SessionGateNotSatisfied("initial event may not supersede another event")
+        if previous is not None and event.get("supersedes") != previous["id"]:
+            raise SessionGateNotSatisfied("retry must supersede the immediately previous event")
+        latest[key] = event
+        for field, expected_type in SESSION_EVIDENCE_V2_REFERENCES.get(str(event["type"]), ()):
+            ref_id = event.get(field)
+            if not isinstance(ref_id, str):
+                raise SessionGateNotSatisfied(f"{event['id']} has a malformed {field} reference")
+            upstream = by_id.get(ref_id)
+            if upstream is None or upstream.get("type") != expected_type:
+                raise SessionGateNotSatisfied(f"{event['id']} has an invalid {field} reference")
+            upstream_order = upstream.get("workflow_sequence", events.index(upstream) + 1)
+            event_order = event.get("workflow_sequence", events.index(event) + 1)
+            if upstream_order >= event_order or _session_v2_feature(upstream) != _session_v2_feature(event):
+                raise SessionGateNotSatisfied(f"{event['id']} reference order or feature is invalid")
+            if expected_type in {"preflight", "implementation", "verification", "conformance"} and _session_v2_subject(upstream) != _session_v2_subject(event):
+                raise SessionGateNotSatisfied(f"{event['id']} crosses Task attempt boundaries")
+            if latest.get((expected_type, _session_v2_subject(upstream))) is not upstream:
+                raise SessionGateNotSatisfied(f"{event['id']} reuses a superseded upstream event")
+    current_success = {
+        event["id"]: _session_v2_is_current_success(event, latest, by_id)
+        for event in events
+    }
+    for feature in features:
+        planning = [latest.get((kind, feature)) for kind in SESSION_EVIDENCE_V2_EVENT_TYPES[:4]]
+        if any(planning) and len({str(event["identity"]) for event in planning if event}) != len([event for event in planning if event]):
+            raise SessionGateNotSatisfied("planning and assurance identities must be independent")
+        planning_ids = {str(event["identity"]) for event in planning if event}
+        for (event_type, subject), task_event in latest.items():
+            if event_type not in SESSION_EVIDENCE_V2_EVENT_TYPES[4:] or _session_v2_feature(task_event) != feature:
+                continue
+            if str(task_event["identity"]) in planning_ids:
+                raise SessionGateNotSatisfied("implementation-stage identity overlaps planning identity")
+            stage_events = [latest.get((kind, subject)) for kind in SESSION_EVIDENCE_V2_EVENT_TYPES[4:]]
+            stage_ids = [str(item["identity"]) for item in stage_events if item]
+            if len(stage_ids) != len(set(stage_ids)):
+                raise SessionGateNotSatisfied("preflight, implementation, verification, and conformance identities must differ")
+    planning_identities = {
+        str(event["identity"])
+        for (event_type, _subject), event in latest.items()
+        if event_type in SESSION_EVIDENCE_V2_EVENT_TYPES[:4]
+    }
+    stage_identities = {
+        str(event["identity"])
+        for (event_type, _subject), event in latest.items()
+        if event_type in SESSION_EVIDENCE_V2_EVENT_TYPES[4:]
+    }
+    if planning_identities & stage_identities:
+        raise SessionGateNotSatisfied("planning and implementation-stage identities must be independent")
+    for event in events:
+        if event["type"] == "implementation":
+            if event.get("outcome") in {"failed", "rolled_back", "superseded"}:
+                continue
+            task_subject = _session_v2_subject(event)
+            latest_for_task = latest.get(("implementation", task_subject)) is event
+            latest_implementation = max(
+                (candidate for candidate in events if candidate["type"] == "implementation"),
+                key=lambda candidate: candidate.get("workflow_sequence", events.index(candidate) + 1),
+            )
+            _validate_session_v2_implementation(
+                root,
+                event,
+                latest_for_task=latest_for_task,
+                head_required=latest_implementation is event,
+            )
+            checkpoint_ancestor = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", checkpoint, str(event["head_revision"])],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )
+            if checkpoint_ancestor.returncode != 0:
+                raise SessionGateNotSatisfied("implementation head is not descended from the planning checkpoint")
+        elif event["type"] == "verification":
+            implementation = by_id.get(event.get("implementation_event_id"))
+            if implementation is None:
+                raise SessionGateNotSatisfied("verification implementation reference is missing")
+            _validate_session_v2_raw(root, session_id, implementation, event)
+
+    completed_tasks: set[str] = set()
+    started_tasks: set[str] = set()
+    task_state: dict[str, dict[str, Any]] = {}
+    task_items: list[tuple[str, str, dict[str, Any]]] = []
+    for feature_id, feature in inventory.items():
+        if feature_id not in features:
+            continue
+        for task in feature["tasks"]:
+            task_items.append((feature_id, str(task["id"]), task))
+    completed_features: set[str] = set()
+    task_completion_order: dict[str, int] = {}
+    feature_completion_order: dict[str, int] = {}
+    changed = True
+    while changed:
+        changed = False
+        for feature_id, task_id, task in task_items:
+            feature_ready = all(
+                latest.get((kind, feature_id)) is not None
+                and current_success.get(latest[(kind, feature_id)]["id"], False)
+                for kind in SESSION_EVIDENCE_V2_EVENT_TYPES[:4]
+            )
+            preflight = latest.get(("preflight", task_id))
+            implementation = latest.get(("implementation", task_id))
+            verification = latest.get(("verification", task_id))
+            conformance = latest.get(("conformance", task_id))
+            preflight_order = int(preflight.get("workflow_sequence", 0)) if preflight else 0
+            local_ready = all(
+                str(dependency) in completed_tasks
+                and task_completion_order.get(str(dependency), 0) < preflight_order
+                for dependency in task.get("dependencies", [])
+            )
+            external_ready = all(
+                isinstance(dependency, dict)
+                and str(dependency.get("feature_id")) in completed_features
+                and feature_completion_order.get(str(dependency.get("feature_id")), 0) < preflight_order
+                for dependency in task.get("external_dependencies", [])
+            )
+            started = bool(feature_ready and preflight and current_success.get(preflight["id"], False) and local_ready and external_ready)
+            completed = bool(
+                started
+                and implementation and current_success.get(implementation["id"], False)
+                and verification and current_success.get(verification["id"], False)
+                and conformance and current_success.get(conformance["id"], False)
+            )
+            if started:
+                if task_id not in started_tasks:
+                    started_tasks.add(task_id)
+                    changed = True
+            if completed:
+                if task_id not in completed_tasks:
+                    completed_tasks.add(task_id)
+                    task_completion_order[task_id] = int(conformance.get("workflow_sequence", 0))
+                    changed = True
+            task_state[task_id] = {
+                "completion_in_current_session": completed,
+                "start_in_current_session": started,
+            }
+        for feature_id in sorted(features):
+            feature = inventory[feature_id]
+            own_tasks = {str(task["id"]) for task in feature["tasks"]}
+            dependency_features = {
+                str(dep["feature_id"])
+                for task in feature["tasks"]
+                for dep in task.get("external_dependencies", [])
+                if isinstance(dep, dict) and isinstance(dep.get("feature_id"), str)
+            }
+            if own_tasks and own_tasks <= completed_tasks and dependency_features <= completed_features:
+                if feature_id not in completed_features:
+                    completed_features.add(feature_id)
+                    feature_completion_order[feature_id] = max(
+                        (task_completion_order.get(str(task["id"]), 0) for task in feature["tasks"]),
+                        default=0,
+                    )
+                    changed = True
+    return {
+        "evidence_mode": {
+            "authenticity": "active_orchestrator_observation",
+            "durability": "current_session_only",
+            "kind": "session_evidence",
+        },
+        "finding_count": 1,
+        "findings": [{
+            "code": "WF-PROJECT-SESSION-EVIDENCE-NON-DURABLE",
+            "message": "session evidence cannot authorize durable host start/completion gates",
+            "severity": "informational",
+        }],
+        "repository": repository,
+        "schema_version": 2,
+        "implementation_ready_tasks_in_current_session": sorted(started_tasks),
+        "implementation_completed_tasks_in_current_session": sorted(completed_tasks),
+        "state": {
+            "tasks": task_state,
+            "features": {
+                feature_id: {
+                    "tasks": {
+                        task_id: task_state[task_id]
+                        for task_id in (str(task["id"]) for task in inventory[feature_id]["tasks"])
+                        if task_id in task_state
+                    },
+                    "completed_in_current_session": feature_id in completed_features,
+                }
+                for feature_id in sorted(features)
+            },
+            "implementation_ready_tasks_in_current_session": sorted(started_tasks),
+            "implementation_completed_tasks_in_current_session": sorted(completed_tasks),
+            "task_start_in_current_session": sorted(started_tasks),
+            "task_completion_in_current_session": sorted(completed_tasks),
+        },
+        "session_completed_features": sorted(completed_features),
     }
 
 
@@ -1453,7 +2213,13 @@ def main(argv: list[str] | None = None) -> int:
             print("project-workflow: audit does not accept session evidence", file=sys.stderr)
             return 2
         try:
-            report = session_evidence_status(args.root.resolve(), args.session_evidence)
+            evidence_root = args.root.resolve()
+            evidence_value = engine.load_json(args.session_evidence)
+            is_v2 = evidence_value.get("schema_version") == 2
+            if is_v2:
+                report = session_evidence_status_v2(evidence_root, args.session_evidence)
+            else:
+                report = session_evidence_status(evidence_root, args.session_evidence)
         except SessionGateNotSatisfied as exc:
             print(f"project-workflow: session gate not satisfied: {exc}", file=sys.stderr)
             return 1
@@ -1461,10 +2227,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"project-workflow: {exc}", file=sys.stderr)
             return 2
         if args.command == "check":
-            feature_id = next(iter(report["state"]["features"]))
-            if args.gate != "planning-ready":
+            features = set(report["state"]["features"])
+            if not is_v2:
+                if args.gate != "planning-ready":
+                    return 1
+                if args.subject_id is not None and args.subject_id not in features:
+                    return 1
+            elif args.subject_id is not None and args.subject_id not in features and args.subject_id not in report["state"]["tasks"]:
                 return 1
-            if args.subject_id is not None and args.subject_id != feature_id:
+        if is_v2 and args.output is not None:
+            output_lexical = args.output.absolute()
+            output = args.output.resolve()
+            temp_root = Path(tempfile.gettempdir()).resolve()
+            if output_lexical == evidence_root or evidence_root in output_lexical.parents or output == evidence_root or evidence_root in output.parents or (output != temp_root and temp_root not in output.parents):
+                print("project-workflow: schema v2 session output must be outside repository under the OS temporary root", file=sys.stderr)
                 return 1
         try:
             if args.output:
@@ -1474,6 +2250,24 @@ def main(argv: list[str] | None = None) -> int:
         except engine.PrototypeError as exc:
             print(f"project-workflow: {exc}", file=sys.stderr)
             return 2
+        if args.command != "check" or not is_v2:
+            return 0
+        state = report["state"]
+        ready = set(state["implementation_ready_tasks_in_current_session"])
+        completed = set(state["implementation_completed_tasks_in_current_session"])
+        if args.gate == "implementation-start":
+            if args.subject_id:
+                if args.subject_id.startswith("FEAT-"):
+                    feature_tasks = report["state"]["features"].get(args.subject_id, {}).get("tasks", {})
+                    return 0 if feature_tasks and all(task_id in ready for task_id in feature_tasks) else 1
+                return 0 if args.subject_id in ready else 1
+            return 0 if ready else 1
+        if args.gate == "implementation-completion":
+            if args.subject_id and args.subject_id.startswith("TASK-"):
+                return 0 if args.subject_id in completed else 1
+            if args.subject_id and args.subject_id.startswith("FEAT-"):
+                return 0 if args.subject_id in report["session_completed_features"] else 1
+            return 0 if report["session_completed_features"] else 1
         return 0
     report = status(args.root.resolve(), args.event_ledger)
     rendered = stable(report)

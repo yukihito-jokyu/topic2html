@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import os
 import shutil
@@ -447,6 +448,341 @@ class WorkflowPrototypeTest(unittest.TestCase):
             design.write_text("# changed after approval\n", encoding="utf-8")
             with self.assertRaises(project_adapter.SessionGateNotSatisfied):
                 project_adapter.session_evidence_status(root, evidence_path)
+
+    def test_session_evidence_v2_is_current_session_projection_only(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        feature_id = "FEAT-002"
+        canonical = workflowctl.subject_digest(root, sorted(project_adapter.canonical_scope(root, feature_id)))
+        checkpoint = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        handoff = project_adapter.digest(root / "documents/features/FEAT-002/implementation-handoff.json")
+        checkpoint_canonical = project_adapter._git_tree_digest(root, checkpoint, set(project_adapter.canonical_scope(root, feature_id)))
+        checkpoint_handoff = handoff
+
+        def event(number: int, event_type: str, outcome: str, **references: str) -> dict[str, object]:
+            return {
+                "canonical_digest": canonical,
+                "feature_id": feature_id,
+                "id": f"V2-{number}",
+                "identity": f"v2-identity-{number}",
+                "outcome": outcome,
+                "sequence": 1,
+                "session_id": "SESSION-001",
+                "subject_id": feature_id,
+                "type": event_type,
+                "workflow_sequence": number,
+                **references,
+            }
+
+        value = {
+            "canonical_digest": canonical,
+            "checkpoint_canonical_digest": checkpoint_canonical,
+            "checkpoint_handoff_digest": checkpoint_handoff,
+            "checkpoint_revision": checkpoint,
+            "events": [
+                event(1, "feature-design", "completed"),
+                event(2, "feature-assurance-provenance", "pass", design_event_id="V2-1"),
+                event(3, "feature-assurance-implementability", "pass", design_event_id="V2-1", provenance_event_id="V2-2"),
+                event(4, "human-approval", "approved", provenance_event_id="V2-2", implementability_event_id="V2-3", conversation_message_id="MSG-V2", source="platform-human-event"),
+            ],
+            "handoff_digest": handoff,
+            "repository": root.resolve().as_posix(),
+            "schema_version": 2,
+            "session_id": "SESSION-001",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "session-v2.json"
+            evidence.write_text(json.dumps(value), encoding="utf-8")
+            evidence.chmod(0o600)
+            report = project_adapter.session_evidence_status_v2(root, evidence)
+            self.assertEqual(report["evidence_mode"]["durability"], "current_session_only")
+            self.assertEqual(report["state"]["implementation_completed_tasks_in_current_session"], [])
+            self.assertEqual(report["session_completed_features"], [])
+            repository_output = root / "session-v2-output.json"
+            self.assertEqual(project_adapter.main([
+                "check", str(root), "--session-evidence", str(evidence),
+                "--gate", "planning-ready", "--subject-id", feature_id,
+                "--output", str(repository_output),
+            ]), 1)
+            self.assertFalse(repository_output.exists())
+            self.assertEqual(project_adapter.main([
+                "check", str(root), "--session-evidence", str(evidence),
+                "--gate", "implementation-start", "--subject-id", "TASK-002-03",
+            ]), 1)
+            self.assertEqual(project_adapter.main([
+                "check", str(root), "--session-evidence", str(evidence),
+                "--gate", "implementation-completion", "--subject-id", feature_id,
+            ]), 1)
+
+            malformed = json.loads(json.dumps(value))
+            malformed["events"][1]["sequence"] = 2
+            malformed_path = Path(directory) / "sequence-gap.json"
+            malformed_path.write_text(json.dumps(malformed), encoding="utf-8")
+            malformed_path.chmod(0o600)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status_v2(root, malformed_path)
+
+            checkpoint_changed = json.loads(json.dumps(value))
+            checkpoint_changed["checkpoint_canonical_digest"] = "sha256:" + "0" * 64
+            checkpoint_path = Path(directory) / "checkpoint-mismatch.json"
+            checkpoint_path.write_text(json.dumps(checkpoint_changed), encoding="utf-8")
+            checkpoint_path.chmod(0o600)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status_v2(root, checkpoint_path)
+
+            raw = Path(directory) / "raw.json"
+            raw.write_text("{}", encoding="utf-8")
+            raw.chmod(0o644)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter._regular_temp_file(raw, root)
+            raw.chmod(0o600)
+            symlink = Path(directory) / "raw-link.json"
+            symlink.symlink_to(raw)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter._regular_temp_file(symlink, root)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter._session_v2_subject({"subject_id": "TASK-002-03", "feature_id": "FEAT-001"})
+
+    def test_session_evidence_v2_cli_gates_use_only_current_session_projection(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        report = {
+            "state": {
+                "features": {"FEAT-002": {"tasks": {"TASK-002-03": {}}}},
+                "tasks": {"TASK-002-03": {}},
+                "implementation_ready_tasks_in_current_session": ["TASK-002-03"],
+                "implementation_completed_tasks_in_current_session": ["TASK-002-03"],
+            },
+            "session_completed_features": ["FEAT-002"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / "v2.json"
+            evidence.write_text('{"schema_version": 2}', encoding="utf-8")
+            evidence.chmod(0o600)
+            with mock.patch.object(project_adapter, "session_evidence_status_v2", return_value=report):
+                self.assertEqual(project_adapter.main(["check", str(root), "--session-evidence", str(evidence), "--gate", "implementation-start", "--subject-id", "TASK-002-03"]), 0)
+                self.assertEqual(project_adapter.main(["check", str(root), "--session-evidence", str(evidence), "--gate", "implementation-completion", "--subject-id", "TASK-002-03"]), 0)
+                self.assertEqual(project_adapter.main(["check", str(root), "--session-evidence", str(evidence), "--gate", "implementation-completion", "--subject-id", "FEAT-002"]), 0)
+
+    def test_session_evidence_v2_full_git_fixture_derives_task_and_feature_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            for feature_id, task_id, dependency in (("FEAT-001", "TASK-001-01", []), ("FEAT-002", "TASK-002-01", [{"feature_id": "FEAT-001", "gate": "implementation-completion"}])):
+                feature = documents / "features" / feature_id
+                feature.mkdir(parents=True)
+                (feature / "requirements.md").write_text("# Requirements\n", encoding="utf-8")
+                (feature / "design.md").write_text("# Design\n", encoding="utf-8")
+                (feature / "tasks.md").write_text(f"# Tasks\n\n<!-- acceptance-owner: AC-{task_id} -->\n", encoding="utf-8")
+                workflowctl.atomic_write_json(feature / "tasks.manifest.json", {
+                    "feature_id": feature_id,
+                    "schema_version": 1,
+                    "tasks": [{
+                        "acceptance_ids": [f"AC-{task_id}"],
+                        "dependencies": [],
+                        "external_dependencies": dependency,
+                        "id": task_id,
+                        "logical_area": "test",
+                        "title": "test",
+                    }],
+                })
+            self.assertEqual(project_adapter.generate_handoffs(root, check=False), 0)
+            def git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            git("add", ".")
+            git("commit", "-qm", "baseline")
+            checkpoint = git("rev-parse", "HEAD")
+            scope = set().union(*(project_adapter.canonical_scope(root, feature_id) for feature_id in ("FEAT-001", "FEAT-002")))
+            checkpoint_canonical = project_adapter._git_tree_digest(root, checkpoint, scope)
+            handoff_digests = {feature_id: project_adapter.digest(documents / "features" / feature_id / "implementation-handoff.json") for feature_id in ("FEAT-001", "FEAT-002")}
+
+            def commit_file(name: str, content: str) -> str:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+                git("add", name)
+                git("commit", "-qm", name)
+                return git("rev-parse", "HEAD")
+
+            head_one = commit_file("impl-one.txt", "one\n")
+            head_two = commit_file("impl-two.txt", "two\n")
+            canonical = workflowctl.subject_digest(root, sorted(scope))
+            session_id = "SESSION-001"
+            events: list[dict[str, object]] = []
+            sequence = 0
+            def add(event_type: str, outcome: str, feature_id: str, subject_id: str, **extra: object) -> str:
+                nonlocal sequence
+                sequence += 1
+                event_id = f"V2-{sequence}"
+                event = {
+                    "canonical_digest": canonical,
+                    "feature_id": feature_id,
+                    "id": event_id,
+                    "identity": f"identity-{sequence}",
+                    "outcome": outcome,
+                    "sequence": 1,
+                    "session_id": session_id,
+                    "subject_id": subject_id,
+                    "type": event_type,
+                    "workflow_sequence": sequence,
+                }
+                event.update(extra)
+                events.append(event)
+                return event_id
+            task_data: list[tuple[str, str, str, str]] = []
+            for feature_id, task_id, _ in (("FEAT-001", "TASK-001-01", []), ("FEAT-002", "TASK-002-01", [])):
+                design = add("feature-design", "completed", feature_id, feature_id)
+                provenance = add("feature-assurance-provenance", "pass", feature_id, feature_id, design_event_id=design)
+                implementability = add("feature-assurance-implementability", "pass", feature_id, feature_id, design_event_id=design, provenance_event_id=provenance)
+                approval = add("human-approval", "approved", feature_id, feature_id, provenance_event_id=provenance, implementability_event_id=implementability, conversation_message_id=f"MSG-{feature_id}", source="platform-human-event")
+                preflight = add("preflight", "pass", feature_id, task_id, approval_event_id=approval)
+                task_data.append((feature_id, task_id, preflight, approval))
+            def blob(path: str) -> str:
+                return "sha256:" + hashlib.sha256((root / path).read_bytes()).hexdigest()
+            def impl(feature_id: str, task_id: str, preflight: str, base: str, head: str, path: str) -> str:
+                return add("implementation", "completed", feature_id, task_id, preflight_event_id=preflight, base_revision=base, head_revision=head, current_revision=head, changed_paths=[path], head_blob_digests={path: blob(path)}, current_blob_digests={path: blob(path)})
+            deferred_preflight = next(event for event in events if event["id"] == task_data[1][2])
+            events.remove(deferred_preflight)
+            impl_one = impl("FEAT-001", "TASK-001-01", task_data[0][2], checkpoint, head_one, "impl-one.txt")
+
+            evidence_dir = Path(directory) / "evidence"
+            evidence_dir.mkdir(mode=0o700)
+            def raw(path: str, revision: str) -> dict[str, str]:
+                status = subprocess.run(["git", "status", "--porcelain=v1"], cwd=root, capture_output=True, check=True).stdout
+                value: dict[str, object] = {
+                    "argv": ["go", "test", "./..."], "cwd": root.resolve().as_posix(), "duration_ms": 1,
+                    "ended_at": "2026-08-28T00:00:01+00:00", "environment": {
+                        "cwd": root.resolve().as_posix(), "execution_identity": {"effective_uid": os.geteuid(), "uid": os.getuid(), "user": __import__("getpass").getuser()},
+                        "git_dirty": False, "git_revision": revision, "git_status_sha256": "sha256:" + hashlib.sha256(status).hexdigest(), "git_untracked": False,
+                        "platform": "test", "python": "test", "repository": root.resolve().as_posix(), "root_relative_cwd": ".", "session_id": session_id, "tool_version": "go test",
+                    }, "exit_code": 0, "input_digests": {}, "repository": root.resolve().as_posix(), "revision": revision, "schema_version": 1, "session_id": session_id,
+                    "started_at": "2026-08-28T00:00:00+00:00", "stderr_sha256": "sha256:" + "0" * 64, "stdout_sha256": "sha256:" + "0" * 64,
+                }
+                projection = {key: item for key, item in value.items() if key not in {"duration_ms", "ended_at", "started_at"}}
+                projection["environment"] = {key: item for key, item in projection["environment"].items() if key != "cwd"}  # type: ignore[union-attr]
+                projection["input_digests"] = {}
+                value["comparison_excludes"] = ["duration_ms", "started_at", "ended_at", "environment.cwd", "absolute input root"]
+                value["comparison_projection_sha256"] = "sha256:" + hashlib.sha256(json.dumps(projection, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+                target = evidence_dir / f"{path.replace('/', '-')}.json"
+                target.write_text(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+                target.chmod(0o600)
+                return {"path": target.resolve().as_posix(), "digest": project_adapter.digest(target)}
+            verify_one = add("verification", "pass", "FEAT-001", "TASK-001-01", implementation_event_id=impl_one, evidence=[raw("one", head_one)], tool_version="go test")
+            add("conformance", "pass", "FEAT-001", "TASK-001-01", implementation_event_id=impl_one, verification_event_id=verify_one)
+            events.append(deferred_preflight)
+            impl_two = impl("FEAT-002", "TASK-002-01", task_data[1][2], head_one, head_two, "impl-two.txt")
+            verify_two = add("verification", "pass", "FEAT-002", "TASK-002-01", implementation_event_id=impl_two, evidence=[raw("two", head_two)], tool_version="go test")
+            add("conformance", "pass", "FEAT-002", "TASK-002-01", implementation_event_id=impl_two, verification_event_id=verify_two)
+            for workflow_sequence, event in enumerate(events, start=1):
+                event["workflow_sequence"] = workflow_sequence
+            value = {"canonical_digest": canonical, "checkpoint_canonical_digest": checkpoint_canonical, "checkpoint_handoff_digests": handoff_digests, "checkpoint_revision": checkpoint, "events": events, "handoff_digests": handoff_digests, "repository": root.resolve().as_posix(), "schema_version": 2, "session_id": session_id}
+            evidence = evidence_dir / "envelope.json"
+            evidence.write_text(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            evidence.chmod(0o600)
+            report = project_adapter.session_evidence_status_v2(root, evidence)
+            self.assertEqual(report["session_completed_features"], ["FEAT-001", "FEAT-002"])
+            self.assertEqual(set(report["implementation_completed_tasks_in_current_session"]), {"TASK-001-01", "TASK-002-01"})
+            self.assertEqual(set(report["implementation_ready_tasks_in_current_session"]), {"TASK-001-01", "TASK-002-01"})
+            for gate, subject in (("implementation-start", "TASK-002-01"), ("implementation-completion", "TASK-002-01"), ("implementation-completion", "FEAT-002")):
+                output = Path(directory) / f"{gate}-{subject}.json"
+                self.assertEqual(project_adapter.main(["check", str(root), "--session-evidence", str(evidence), "--gate", gate, "--subject-id", subject, "--output", str(output)]), 0)
+            inverse = json.loads(json.dumps(value))
+            inverse_preflight = next(event for event in inverse["events"] if event["id"] == task_data[1][2])
+            inverse["events"].remove(inverse_preflight)
+            inverse["events"].insert(next(index for index, event in enumerate(inverse["events"]) if event["id"] == impl_one), inverse_preflight)
+            for workflow_sequence, event in enumerate(inverse["events"], start=1):
+                event["workflow_sequence"] = workflow_sequence
+            inverse_path = evidence_dir / "inverse-order.json"
+            inverse_path.write_text(json.dumps(inverse, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            inverse_path.chmod(0o600)
+            inverse_report = project_adapter.session_evidence_status_v2(root, inverse_path)
+            self.assertEqual(inverse_report["session_completed_features"], ["FEAT-001"])
+
+            retry = json.loads(json.dumps(value))
+            old_verify = next(event for event in retry["events"] if event["id"] == verify_one)
+            old_conformance = next(event for event in retry["events"] if event["type"] == "conformance" and event["feature_id"] == "FEAT-001")
+            retry_verify = dict(old_verify)
+            retry_verify.update({"id": "V2-RETRY-VERIFY", "identity": "identity-retry-verify", "sequence": 2, "supersedes": old_verify["id"]})
+            retry_conformance = dict(old_conformance)
+            retry_conformance.update({"id": "V2-RETRY-CONFORMANCE", "identity": "identity-retry-conformance", "sequence": 2, "supersedes": old_conformance["id"], "verification_event_id": retry_verify["id"]})
+            retry["events"].extend([retry_verify, retry_conformance])
+            for workflow_sequence, event in enumerate(retry["events"], start=1):
+                event["workflow_sequence"] = workflow_sequence
+            retry_path = evidence_dir / "verification-retry.json"
+            retry_path.write_text(json.dumps(retry, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            retry_path.chmod(0o600)
+            retry_report = project_adapter.session_evidence_status_v2(root, retry_path)
+            self.assertEqual(set(retry_report["implementation_completed_tasks_in_current_session"]), {"TASK-001-01"})
+            self.assertIn(verify_one, {event["id"] for event in retry["events"]})
+            self.assertIn(old_conformance["id"], {event["id"] for event in retry["events"]})
+
+            def rejects_raw(name: str, mutate: object) -> None:
+                broken = json.loads(json.dumps(value))
+                source_event = next(event for event in broken["events"] if event["id"] == verify_one)
+                source_entry = source_event["evidence"][0]
+                raw_path = Path(source_entry["path"])
+                raw_value = json.loads(raw_path.read_text(encoding="utf-8"))
+                mutate(raw_value)
+                changed_raw = evidence_dir / f"raw-{name}.json"
+                changed_raw.write_text(json.dumps(raw_value, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+                changed_raw.chmod(0o600)
+                source_event["evidence"] = [{"path": changed_raw.resolve().as_posix(), "digest": project_adapter.digest(changed_raw)}]
+                target = evidence_dir / f"raw-{name}-envelope.json"
+                target.write_text(json.dumps(broken, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+                target.chmod(0o600)
+                with self.assertRaises((project_adapter.SessionGateNotSatisfied, workflowctl.PrototypeError)):
+                    project_adapter.session_evidence_status_v2(root, target)
+
+            rejects_raw("traversal", lambda raw: raw.update({"input_digests": {"../escape": "sha256:" + "0" * 64}}))
+            rejects_raw("binding", lambda raw: raw["environment"].update({"cwd": "/tmp/other"}))
+            rejects_raw("bool-status", lambda raw: raw["environment"].update({"git_dirty": "false"}))
+            rejects_raw("projection", lambda raw: raw.update({"comparison_projection_sha256": "sha256:" + "0" * 64}))
+
+            stale_path = root / "documents/features/FEAT-001/design.md"
+            stale_path.write_text("# stale canonical change\n", encoding="utf-8")
+            git("add", "documents/features/FEAT-001/design.md")
+            git("commit", "-qm", "stale canonical")
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status_v2(root, evidence)
+
+            deleted = root / "impl-two.txt"
+            deleted.unlink()
+            git("add", "impl-two.txt")
+            git("commit", "-qm", "delete implementation path")
+            deleted_event = {
+                "base_revision": head_two,
+                "head_revision": git("rev-parse", "HEAD"),
+                "current_revision": git("rev-parse", "HEAD"),
+                "changed_paths": ["impl-two.txt"],
+                "head_blob_digests": {"impl-two.txt": "sha256:" + "0" * 64},
+                "current_blob_digests": {"impl-two.txt": "sha256:" + "0" * 64},
+            }
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter._validate_session_v2_implementation(root, deleted_event, latest_for_task=True, head_required=True)
+
+            def rejects(name: str, change: object) -> None:
+                broken = json.loads(json.dumps(value))
+                change(broken)
+                target = evidence_dir / f"{name}.json"
+                target.write_text(json.dumps(broken, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+                target.chmod(0o600)
+                with self.assertRaises((project_adapter.SessionGateNotSatisfied, workflowctl.PrototypeError)):
+                    project_adapter.session_evidence_status_v2(root, target)
+
+            rejects("workflow-sequence-bool", lambda broken: broken["events"][0].update({"workflow_sequence": True}))
+            rejects("per-type-extra", lambda broken: broken["events"][0].update({"source": "unexpected"}))
+            rejects("per-type-missing", lambda broken: broken["events"][0].pop("feature_id"))
+            rejects("cross-task-reference", lambda broken: broken["events"][-1].update({"verification_event_id": verify_one}))
+            rejects("identity-collision", lambda broken: broken["events"][events.index(next(event for event in events if event["type"] == "conformance" and event["feature_id"] == "FEAT-002"))].update({"identity": events[1]["identity"]}))
+            with mock.patch.dict(os.environ, {"CODEX_SESSION_ID": "SESSION-OLD"}):
+                with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                    project_adapter.session_evidence_status_v2(root, evidence)
 
     def test_discussion_view_is_registered_and_staleness_is_derived(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
