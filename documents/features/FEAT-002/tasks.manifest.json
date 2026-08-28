@@ -1,0 +1,67 @@
+{
+  "feature_id": "FEAT-002",
+  "schema_version": 1,
+  "tasks": [
+    {
+      "acceptance_ids": ["AC-TASK-002-01"],
+      "dependencies": [],
+      "external_dependencies": [
+        {"feature_id": "FEAT-001", "gate": "implementation-completion"}
+      ],
+      "id": "TASK-002-01",
+      "logical_area": "domain・永続化・migration",
+      "title": "生成状態の永続基盤を実装する"
+    },
+    {
+      "acceptance_ids": ["AC-TASK-002-02"],
+      "dependencies": ["TASK-002-01"],
+      "external_dependencies": [
+        {"feature_id": "FEAT-001", "gate": "implementation-completion"}
+      ],
+      "id": "TASK-002-02",
+      "logical_area": "生成処理詳細・公開API",
+      "title": "生成処理詳細画面とdetail・cancel APIを実装する"
+    },
+    {
+      "acceptance_ids": ["AC-TASK-002-03"],
+      "dependencies": ["TASK-002-02"],
+      "external_dependencies": [
+        {"feature_id": "FEAT-001", "gate": "implementation-completion"}
+      ],
+      "id": "TASK-002-03",
+      "logical_area": "生成履歴・公開API",
+      "title": "生成履歴画面とlist APIを実装する"
+    },
+    {
+      "acceptance_ids": ["AC-TASK-002-04"],
+      "dependencies": ["TASK-002-01", "TASK-002-02", "TASK-002-03"],
+      "external_dependencies": [
+        {"feature_id": "FEAT-001", "gate": "implementation-completion"}
+      ],
+      "id": "TASK-002-04",
+      "logical_area": "新規生成・公開API",
+      "title": "新規生成画面とcreate APIを実装する"
+    },
+    {
+      "acceptance_ids": ["AC-TASK-002-05"],
+      "dependencies": ["TASK-002-01", "TASK-002-02"],
+      "external_dependencies": [
+        {"feature_id": "FEAT-001", "gate": "implementation-completion"},
+        {"feature_id": "FEAT-003", "gate": "implementation-completion"}
+      ],
+      "id": "TASK-002-05",
+      "logical_area": "修正生成・公開API",
+      "title": "修正生成画面とsource・create APIを実装する"
+    },
+    {
+      "acceptance_ids": ["AC-TASK-002-06"],
+      "dependencies": ["TASK-002-01", "TASK-002-03", "TASK-002-04", "TASK-002-05"],
+      "external_dependencies": [
+        {"feature_id": "FEAT-003", "gate": "implementation-completion"}
+      ],
+      "id": "TASK-002-06",
+      "logical_area": "worker・外部client・HTML検証・版登録回復",
+      "title": "非同期生成pipelineを実装する"
+    }
+  ]
+}

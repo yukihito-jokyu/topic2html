@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FEAT-002 画面設計ディスカッション</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f6f8;
+      --surface: #ffffff;
+      --ink: #17202a;
+      --muted: #66727f;
+      --line: #d8dee5;
+      --brand: #155eef;
+      --brand-soft: #e8f0ff;
+      --success: #087a55;
+      --success-soft: #e7f7f1;
+      --warning: #a15c00;
+      --warning-soft: #fff4df;
+      --danger: #b42318;
+      --danger-soft: #fff0ee;
+      --shadow: 0 16px 44px rgba(20, 36, 54, .09);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.55; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+    .shell { max-width: 1480px; margin: 0 auto; padding: 28px; }
+    .hero { display: flex; gap: 24px; justify-content: space-between; align-items: start; margin-bottom: 22px; }
+    .eyebrow { color: var(--brand); font-size: 13px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    h1 { margin: 4px 0 8px; font-size: clamp(28px, 4vw, 44px); line-height: 1.15; }
+    h2, h3 { margin-top: 0; }
+    .lead { margin: 0; color: var(--muted); max-width: 760px; }
+    .badge { flex: none; border-radius: 999px; padding: 8px 12px; background: var(--success-soft); color: var(--success); font-weight: 700; font-size: 13px; }
+    .toolbar, .screen-tabs, .phase-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .toolbar { justify-content: space-between; align-items: center; padding: 12px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .segment { display: inline-flex; padding: 4px; border-radius: 10px; background: #edf0f4; }
+    .segment span, .screen-tabs a, .phase-tabs button { border: 0; border-radius: 8px; padding: 8px 12px; color: var(--muted); background: transparent; font-weight: 650; }
+    .screen-tabs a { text-decoration: none; }
+    .segment span:first-child, .screen-tabs a:first-child, .phase-tabs button[aria-selected="true"] { color: var(--brand); background: var(--surface); box-shadow: 0 1px 5px rgba(20, 36, 54, .12); }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+    .canvas-wrap { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: #e8ebef; overflow: auto; }
+    .device { margin: 0 auto; width: 100%; min-height: 700px; border: 1px solid #cbd2da; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; transition: width .2s ease; }
+    .device.mobile { width: 390px; }
+    .appbar { display: flex; align-items: center; gap: 20px; min-height: 58px; padding: 0 22px; color: white; background: #192633; }
+    .appbar strong { margin-right: auto; }
+    .appbar span { font-size: 13px; opacity: .78; }
+    .page { padding: 24px; }
+    .breadcrumb { color: var(--muted); font-size: 13px; }
+    .page-heading { display: flex; justify-content: space-between; gap: 18px; align-items: start; margin: 10px 0 20px; }
+    .page-heading h2 { margin: 0 0 4px; font-size: 26px; }
+    .subtle { color: var(--muted); font-size: 14px; }
+    .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .flow-step { position: relative; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+    .flow-step:not(:last-child)::after { content: "→"; position: absolute; right: -9px; top: 50%; z-index: 2; color: var(--muted); background: var(--bg); transform: translateY(-50%); }
+    .flow-step b { display: block; font-size: 13px; }
+    .flow-step small { color: var(--muted); }
+    .journey { margin: 0 0 20px; padding: 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); }
+    .decision { margin: 0 0 20px; padding: 20px; border: 2px solid #e0a449; border-radius: 18px; background: #fffaf0; }
+    .decision-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+    .decision-card { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+    .decision-card.recommended { border: 2px solid var(--brand); background: #f7faff; }
+    .decision-card h3 { margin-bottom: 5px; font-size: 16px; }
+    .decision-card p { margin: 0; color: var(--muted); font-size: 13px; }
+    .journey-heading { display: flex; justify-content: space-between; gap: 18px; align-items: end; margin-bottom: 16px; }
+    .journey-heading h2 { margin-bottom: 3px; }
+    .journey-heading p { margin: 0; }
+    .journey-lanes { display: grid; gap: 12px; }
+    .journey-lane { display: grid; grid-template-columns: 92px minmax(150px, 1fr) 48px minmax(150px, 1fr) 48px minmax(170px, 1.15fr) 48px minmax(170px, 1.15fr); gap: 8px; align-items: stretch; }
+    .lane-name { display: grid; place-items: center; padding: 12px 8px; border-radius: 12px; color: var(--brand); background: var(--brand-soft); font-size: 13px; font-weight: 800; text-align: center; }
+    .route-node { display: block; min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); text-decoration: none; }
+    .route-node strong, .route-node small { display: block; }
+    .route-node small { margin-top: 4px; color: var(--muted); }
+    a.route-node { border-color: #adc5f7; background: #f7faff; }
+    a.route-node:hover, a.route-node:focus-visible { outline: 3px solid #9bb8f5; outline-offset: 2px; }
+    .boundary-node { min-width: 0; padding: 13px; border: 2px dashed #8d99a6; border-radius: 12px; color: #53606d; background: #f6f7f8; }
+    .boundary-node strong, .boundary-node small { display: block; }
+    .boundary-node small { margin-top: 4px; }
+    .owner-badge { display: inline-block; margin-bottom: 6px; padding: 2px 7px; border-radius: 999px; color: #53606d; background: #e4e8ec; font-size: 10px; font-weight: 800; letter-spacing: .04em; }
+    .route-arrow { display: grid; place-items: center; color: var(--brand); font-size: 22px; font-weight: 800; text-align: center; }
+    .route-arrow small { display: block; color: var(--muted); font-size: 10px; font-weight: 650; line-height: 1.2; }
+    .route-branch { display: grid; gap: 6px; }
+    .route-outcome { padding: 9px 10px; border-radius: 9px; background: var(--bg); font-size: 12px; }
+    .route-outcome.success { color: var(--success); background: var(--success-soft); }
+    .route-outcome.retry { color: var(--warning); background: var(--warning-soft); }
+    .route-outcome.boundary-output { border: 2px dashed #8d99a6; color: #53606d; background: #f6f7f8; }
+    .route-outcome strong { display: block; }
+    .journey-notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+    .journey-note { padding: 11px; border-left: 3px solid var(--brand); border-radius: 8px; background: var(--brand-soft); font-size: 12px; }
+    .journey-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+    .legend-owned::before, .legend-boundary::before { content: ""; display: inline-block; width: 20px; height: 10px; margin-right: 6px; border-radius: 4px; vertical-align: -1px; }
+    .legend-owned::before { border: 1px solid #adc5f7; background: #f7faff; }
+    .legend-boundary::before { border: 2px dashed #8d99a6; background: #f6f7f8; }
+    .form-card, .panel, .side-card, .row-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .form-card { max-width: 760px; padding: 22px; }
+    .field { margin-bottom: 20px; }
+    .field label { display: block; margin-bottom: 6px; font-weight: 750; }
+    .field-help { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; color: var(--muted); font-size: 12px; }
+    input, textarea { width: 100%; border: 1px solid #aeb8c4; border-radius: 9px; padding: 10px 12px; color: var(--ink); background: white; }
+    textarea { min-height: 132px; resize: vertical; }
+    .button { border: 0; border-radius: 9px; padding: 10px 15px; font-weight: 750; }
+    .primary { color: white; background: var(--brand); }
+    .secondary { color: var(--brand); background: var(--brand-soft); }
+    .danger { color: var(--danger); background: var(--danger-soft); }
+    .detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
+    .stack { display: grid; gap: 14px; }
+    .panel, .side-card { padding: 17px; }
+    .status-line { display: flex; gap: 12px; align-items: center; }
+    .status-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 5px var(--brand-soft); }
+    .metric-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+    .metric { padding: 11px; border-radius: 10px; background: var(--bg); }
+    .metric small { display: block; color: var(--muted); }
+    .attempt { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+    .attempt:first-of-type { border-top: 0; }
+    .status-pill { display: inline-block; padding: 3px 8px; border-radius: 999px; color: var(--success); background: var(--success-soft); font-size: 12px; font-weight: 750; }
+    .notice { margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; color: var(--warning); background: var(--warning-soft); }
+    .actions { display: grid; gap: 8px; }
+    .history-head, .history-row { display: grid; grid-template-columns: minmax(180px, 2fr) 130px 110px 150px auto; gap: 12px; align-items: center; }
+    .history-head { padding: 8px 14px; color: var(--muted); font-size: 12px; }
+    .history-row { padding: 14px; border-top: 1px solid var(--line); }
+    .history-row:first-of-type { border-top: 0; }
+    .discussion { display: grid; gap: 12px; }
+    .discussion section { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .discussion h2 { margin-bottom: 8px; font-size: 17px; }
+    .discussion ul { margin: 8px 0 0; padding-left: 20px; }
+    .key { display: grid; grid-template-columns: 12px 1fr; gap: 8px; align-items: center; margin: 7px 0; font-size: 13px; }
+    .key i { width: 10px; height: 10px; border-radius: 50%; background: var(--brand); }
+    .key:nth-child(3) i { background: var(--success); }
+    .key:nth-child(4) i { background: var(--warning); }
+    .screen { display: block; margin-bottom: 30px; padding-bottom: 24px; border-bottom: 2px solid var(--line); }
+    .screen:last-child { margin-bottom: 0; border-bottom: 0; }
+    .api { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--brand); color: var(--muted); background: var(--brand-soft); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    @media (max-width: 980px) {
+      .workspace { grid-template-columns: 1fr; }
+      .discussion { grid-template-columns: repeat(2, 1fr); }
+      .journey-lane { grid-template-columns: 80px 1fr 34px 1fr; }
+    }
+    @media (max-width: 620px) {
+      .shell { padding: 14px; }
+      .hero { display: block; }
+      .badge { display: inline-block; margin-top: 12px; }
+      .discussion { grid-template-columns: 1fr; }
+      .journey-heading { display: block; }
+      .journey-lane { grid-template-columns: 1fr; }
+      .lane-name, .route-arrow { min-height: 38px; }
+      .route-arrow { transform: rotate(90deg); }
+      .journey-notes { grid-template-columns: 1fr; }
+      .decision-grid { grid-template-columns: 1fr; }
+      .device.mobile { width: 100%; }
+    }
+    .device.mobile .appbar span { display: none; }
+    .device.mobile .page { padding: 17px; }
+    .device.mobile .page-heading { display: grid; grid-template-columns: 1fr; }
+    .device.mobile .detail-layout { display: flex; flex-direction: column; }
+    .device.mobile .detail-layout > .stack, .device.mobile .detail-layout > aside { display: contents; }
+    .device.mobile .detail-layout > .stack > .panel:nth-child(1) { order: 1; }
+    .device.mobile .detail-layout > aside > .side-card:nth-child(1) { order: 2; }
+    .device.mobile .detail-layout > aside > .side-card:nth-child(2) { order: 3; }
+    .device.mobile .detail-layout > .stack > .panel:nth-child(2) { order: 4; }
+    .device.mobile .detail-layout > .stack > .panel:nth-child(3) { order: 5; }
+    .device.mobile .page-heading .button { width: 100%; }
+    .device.mobile .flow { grid-template-columns: 1fr 1fr; }
+    .device.mobile .flow-step::after { display: none; }
+    .device.mobile .metric-grid { grid-template-columns: 1fr; }
+    .device.mobile .history-head { display: none; }
+    .device.mobile .history-row { display: grid; grid-template-columns: 1fr; gap: 7px; }
+    .device.mobile .attempt { grid-template-columns: 44px 1fr; }
+    .device.mobile .attempt > :last-child { grid-column: 2; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <div class="eyebrow">FEAT-002 · Discussion view</div>
+        <h1>生成管理画面を一目で確認する</h1>
+        <p class="lead">4画面の情報階層と状態ごとの操作を並べて比較し、desktop/mobile差は右側の要点とresponsive例で確認できます。これは静的な議論用viewであり、確定contractの正本はMarkdownです。</p>
+      </div>
+      <span class="badge">画面・隔離方針 承認済み</span>
+    </header>
+
+    <div class="flow" aria-label="画面フロー">
+      <div class="flow-step"><b>1. 生成入力</b><small>新規または修正</small></div>
+      <div class="flow-step"><b>2. 非同期処理</b><small>URLで状態復元</small></div>
+      <div class="flow-step"><b>3. 終了</b><small>成功・失敗・中断</small></div>
+      <div class="flow-step"><b>4. 次の行動</b><small>結果確認または新job</small></div>
+    </div>
+
+    <section class="decision" aria-labelledby="decision-title">
+      <div class="eyebrow">DEC-FEAT-018 · Approved A</div>
+      <h2 id="decision-title">隔離中だけ通常の中断を拒否する</h2>
+      <p class="lead">通常jobはこれまでどおり中断できます。版が既に登録されたか安全に確定できない異常時だけ、原子的登録を優先してoperator recoveryを待ちます。</p>
+      <div class="decision-grid">
+        <div class="decision-card recommended"><h3>A · 隔離中だけ中断を拒否（採用）</h3><p>同じ詳細画面で要確認を表示し、operatorが整合性を証明するまで中断・自動処理を止めます。原子的登録を維持できます。</p></div>
+        <div class="decision-card"><h3>B · 中断要求だけ保留</h3><p>要求時刻は残しますが、復旧で未登録を証明するまで中断完了にしません。操作は残る一方、完了時期は不定です。</p></div>
+        <div class="decision-card"><h3>C · 即時中断</h3><p>操作は一貫しますが、登録済みversionだけが残る危険があり、現行の原子的登録と所有権を破ります。</p></div>
+      </div>
+    </section>
+
+    <section class="journey" aria-labelledby="journey-title">
+      <div class="journey-heading">
+        <div><div class="eyebrow">Screen journey</div><h2 id="journey-title">どこから入り、どこへ進むか</h2></div>
+        <p class="subtle">青い画面名を選ぶと、下の該当モックへ移動します。</p>
+      </div>
+      <div class="journey-legend"><span class="legend-owned">FEAT-002が所有する画面</span><span class="legend-boundary">他Featureとの入出力境界（画面設計対象外）</span></div>
+      <div class="journey-lanes">
+        <div class="journey-lane">
+          <div class="lane-name">管理画面への入口</div>
+          <div class="boundary-node"><span class="owner-badge">ENTRY · FEAT-001 OWNER</span><strong>管理ログイン</strong><small>sessionがない場合に本人確認を行う</small></div>
+          <div class="route-arrow">→<small>成功後は /admin</small></div>
+          <div class="boundary-node"><span class="owner-badge">AUTH · FEAT-001 OWNER</span><strong>認証済み管理領域</strong><small>元の生成画面URLへ自動復帰しない</small></div>
+          <div class="route-arrow">→<small>生成管理を開く</small></div>
+          <a class="route-node" href="#screen-history"><strong>生成履歴</strong><small>生成管理の入口</small></a>
+        </div>
+        <div class="journey-lane">
+          <div class="lane-name">初回生成</div>
+          <a class="route-node" href="#screen-history"><strong>生成履歴</strong><small>認証済み管理領域から到達</small></a>
+          <div class="route-arrow">→<small>新しく生成</small></div>
+          <a class="route-node" href="#screen-new"><strong>新規生成</strong><small>topicと任意指示を入力</small></a>
+          <div class="route-arrow">→<small>生成を開始</small></div>
+          <a class="route-node" href="#screen-detail"><strong>生成処理詳細</strong><small>ui_pathへ遷移し、同じURLでpoll</small></a>
+          <div class="route-arrow">→<small>terminal</small></div>
+          <div class="route-branch"><div class="route-outcome boundary-output"><span class="owner-badge">OUTPUT · FEAT-005 OWNER</span><strong>成功</strong>result IDsだけを後続境界へ引渡し</div><div class="route-outcome retry"><strong>失敗 / 中断</strong>同じ内容で再実行 → 新規生成</div></div>
+        </div>
+        <div class="journey-lane">
+          <div class="lane-name">修正生成</div>
+          <div class="boundary-node"><span class="owner-badge">INPUT · FEAT-003 OWNER</span><strong>content/source IDs</strong><small>画面ではなく、修正対象を受け取る境界</small></div>
+          <div class="route-arrow">→<small>入力を受領</small></div>
+          <a class="route-node" href="#screen-revise"><strong>修正生成</strong><small>source本文を出さず修正指示を入力</small></a>
+          <div class="route-arrow">→<small>修正版を生成</small></div>
+          <a class="route-node" href="#screen-detail"><strong>生成処理詳細</strong><small>競合時も既存jobの詳細へ合流</small></a>
+          <div class="route-arrow">→<small>terminal</small></div>
+          <div class="route-branch"><div class="route-outcome boundary-output"><span class="owner-badge">OUTPUT · FEAT-005 OWNER</span><strong>成功</strong>result IDsだけを後続境界へ引渡し</div><div class="route-outcome retry"><strong>失敗 / 中断</strong>同じsourceで再実行 → 修正生成</div></div>
+        </div>
+        <div class="journey-lane">
+          <div class="lane-name">履歴・復元</div>
+          <div class="route-branch"><a class="route-node" href="#screen-history"><strong>生成履歴</strong><small>行の「詳細を表示」</small></a><div class="route-node"><strong>直接URL / 再読込み</strong><small>Browser・別tabからjob IDで復元</small></div></div>
+          <div class="route-arrow">→<small>job ID</small></div>
+          <a class="route-node" href="#screen-detail"><strong>生成処理詳細</strong><small>job IDを持つURLで復元</small></a>
+          <div class="route-arrow">→<small>対象なし</small></div>
+          <a class="route-node" href="#screen-history"><strong>生成履歴へ戻る</strong><small>入力画面へ自動転送しない</small></a>
+          <div class="route-arrow">→<small>新しく生成</small></div>
+          <a class="route-node" href="#screen-new"><strong>新規生成</strong><small>履歴から新しいjobを開始</small></a>
+        </div>
+      </div>
+      <div class="journey-notes">
+        <div class="journey-note"><strong>ログイン画面はFEAT-001所有</strong><br>本viewは入口だけを接続し、画面内部や認証処理を再設計しません。</div>
+        <div class="journey-note"><strong>画面遷移はJSONのui_path</strong><br>HTTP LocationはAPI resourceなので使用しません。</div>
+        <div class="journey-note"><strong>active中は詳細画面に留まる</strong><br>poll・cancel・terminal到達で別画面へ自動遷移しません。</div>
+        <div class="journey-note"><strong>他FeatureのUIは設計しない</strong><br>FEAT-003/005はIDの入出力境界だけを示し、画面や操作を規定しません。</div>
+      </div>
+    </section>
+
+    <nav class="toolbar" aria-label="表示切り替え">
+      <div class="screen-tabs" aria-label="対象画面">
+        <a href="#screen-new">新規生成</a>
+        <a href="#screen-revise">修正生成</a>
+        <a href="#screen-detail">処理詳細</a>
+        <a href="#screen-history">生成履歴</a>
+      </div>
+      <div class="segment" aria-label="画面幅">
+        <span>Desktop</span>
+        <span>Mobile: Responsive欄を参照</span>
+      </div>
+    </nav>
+
+    <div class="workspace">
+      <div class="canvas-wrap">
+        <div class="device" id="device">
+          <header class="appbar"><strong>topic2html 管理</strong><span>生成</span><span>コンテンツ</span><span>履歴</span></header>
+
+          <section class="screen active page" id="screen-new" data-view="new">
+            <div class="breadcrumb">生成 / 新規</div>
+            <div class="page-heading"><div><h2>新しい解説を生成</h2><div class="subtle">受付後は最大4回の自動試行で処理します。</div></div></div>
+            <div class="form-card">
+              <div class="field"><label>トピック <span aria-hidden="true">*</span></label><input value="LiteLLMを使った生成基盤" readonly><div class="field-help"><span>単一行で入力</span><span>482 / 500文字</span></div></div>
+              <div class="field"><label>表現・重点の指示</label><textarea readonly>技術選定の理由と失敗時の回復を図解してください。</textarea><div class="field-help"><span>任意・複数行</span><span>3,974 / 4,000文字</span></div></div>
+              <button class="button primary" type="button">生成を開始</button>
+              <div class="api">POST /admin/api/generations → ui_pathへ遷移</div>
+            </div>
+          </section>
+
+          <section class="screen page" id="screen-revise" data-view="revise">
+            <div class="breadcrumb">コンテンツ / version / 修正</div>
+            <div class="page-heading"><div><h2>この版を修正して生成</h2><div class="subtle">修正元HTMLはこの画面へ取得しません。</div></div></div>
+            <div class="form-card">
+              <div class="panel" style="margin-bottom:16px"><strong>修正元</strong><p class="subtle">LiteLLMを使った生成基盤<br>Content: 2b18… · Version: 91c4…</p><div class="api">GET …/generation-source → IDs + topicのみ</div></div>
+              <div class="field"><label>修正する内容 <span aria-hidden="true">*</span></label><textarea readonly>状態遷移を先に示し、本文を簡潔にしてください。</textarea><div class="field-help"><span>必須・複数行</span><span>3,971 / 4,000文字</span></div></div>
+              <button class="button primary" type="button">修正版を生成</button>
+            </div>
+          </section>
+
+          <section class="screen page" id="screen-detail" data-view="detail">
+            <div class="breadcrumb">生成履歴 / Job 4f82…</div>
+            <div class="page-heading"><div><h2>LiteLLMを使った生成基盤</h2><div class="subtle">新規生成 · 2026-08-26 09:00 · Job 4f82…</div></div></div>
+            <div class="phase-tabs" role="tablist" aria-label="状態プレビュー" style="margin-bottom:14px">
+              <button role="tab" aria-selected="true" data-phase="generating">生成中</button>
+              <button role="tab" aria-selected="false" data-phase="retry">再試行待ち</button>
+              <button role="tab" aria-selected="false" data-phase="attention">要確認</button>
+              <button role="tab" aria-selected="false" data-phase="success">成功</button>
+              <button role="tab" aria-selected="false" data-phase="failed">失敗</button>
+              <button role="tab" aria-selected="false" data-phase="cancelled">中断</button>
+            </div>
+            <div class="detail-layout">
+              <div class="stack">
+                <div class="panel">
+                  <div class="status-line"><span class="status-dot" id="statusDot"></span><div><strong id="phaseTitle">HTMLを生成しています</strong><div class="subtle" id="phaseText">最新状態を2秒後に確認します。</div></div></div>
+                  <div class="metric-grid"><div class="metric"><small>開始試行</small><b>1 / 4</b></div><div class="metric"><small>消費済み</small><b id="usedMetric">0 / 4</b></div><div class="metric"><small>現在</small><b id="phaseMetric">生成中</b></div></div>
+                </div>
+                <div class="panel"><h3>入力内容</h3><strong>トピック</strong><p>LiteLLMを使った生成基盤</p><strong>表現・重点の指示</strong><p class="subtle">技術選定の理由と失敗時の回復を図解してください。</p></div>
+                <div class="panel"><h3>試行履歴</h3><div class="attempt"><b>#1</b><div><span class="status-pill" id="attemptStatus">実行中</span><div class="subtle" id="attemptText">安全なmetadataだけを表示</div></div><small>09:01–</small></div></div>
+              </div>
+              <aside class="stack">
+                <div class="side-card"><h3>操作</h3><div class="actions" id="detailActions"><button class="button danger" type="button">生成を中断</button></div></div>
+                <div class="side-card"><h3>結果</h3><p class="subtle" id="resultText">完了後にcontent/version IDを表示します。</p></div>
+              </aside>
+            </div>
+          </section>
+
+          <section class="screen page" id="screen-history" data-view="history">
+            <div class="breadcrumb">生成 / 履歴</div>
+            <div class="page-heading"><div><h2>生成履歴</h2><div class="subtle">失敗した初回生成もここで確認できます。</div></div><button class="button primary" type="button">新しく生成</button></div>
+            <div class="row-card">
+              <div class="history-head"><span>トピック</span><span>種別</span><span>状態</span><span>更新</span><span></span></div>
+              <div class="history-row"><div><strong>LiteLLMを使った生成基盤</strong><div class="subtle">試行 1 / 4</div></div><span>新規</span><span class="status-pill">成功</span><span>09:14</span><button class="button secondary" type="button">詳細を表示</button></div>
+              <div class="history-row"><div><strong>状態遷移の解説</strong><div class="subtle">試行 4 / 4</div></div><span>修正</span><span class="status-pill" style="color:var(--danger);background:var(--danger-soft)">失敗</span><span>昨日</span><button class="button secondary" type="button">詳細を表示</button></div>
+            </div>
+            <div class="api">GET /admin/api/generations?limit=20&amp;cursor=…</div>
+          </section>
+        </div>
+      </div>
+
+      <aside class="discussion" aria-label="設計要点">
+        <section><h2>見る順序</h2><div class="key"><i></i><span>最初に3レーンの画面動線を確認</span></div><div class="key"><i></i><span>次に各画面の現在状態と主操作を確認</span></div><div class="key"><i></i><span>最後にterminal後の分岐を比較</span></div></section>
+        <section><h2>状態と操作</h2><ul><li>通常active: 中断</li><li>source read回復: 同じattemptで待機</li><li>saving回復: candidateを保持して登録だけ再試行</li><li>COMMIT結果不明: 再送せずDB状態を照合</li><li>不整合: 同じ詳細画面で要確認を表示し、中断・自動pollを停止</li><li>succeeded: 結果確認 + 新job</li><li>failed/cancelled: 同じ入力で新job</li></ul></section>
+        <section><h2>境界</h2><ul><li>管理画面へHTML本文を返さない</li><li>API LocationとUI pathを分離</li><li>通信失敗からjob失敗を推測しない</li></ul></section>
+        <section><h2>Responsive</h2><p class="subtle">Mobileでは詳細を1列化し、現在状態→操作→結果→入力→試行履歴の順にします。履歴tableはcardへ変換します。</p></section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

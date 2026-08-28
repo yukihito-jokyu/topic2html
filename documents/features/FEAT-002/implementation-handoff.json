@@ -1,0 +1,175 @@
+{
+  "feature_id": "FEAT-002",
+  "global_upstream_digests": {
+    "documents/design/architecture.md": "sha256:45993166d5eeff7c6dbca8d55e7d8c3485f65d920be369df3ad6cd816739e73c",
+    "documents/design/cross-cutting-concerns.md": "sha256:aeca8382b4f501b2a3b275318d47c82d4da591443d41e070a81f50b07e3668b1",
+    "documents/design/data-ownership.md": "sha256:5eb66516c57c34a00ad3ae0b7a7b196836e72b299047a9f13c78e511a1b28fa1",
+    "documents/design/decisions/DEC-ARCH-001.md": "sha256:bb12f3e2acdebfc92ec4b7ed35db4be1ffe2998b2f4b3d40568a6d8828fe5a58",
+    "documents/design/decisions/DEC-ARCH-002.md": "sha256:cfe51eb571daa3f806ad5eda927a9bbe09306102a4f519714ee78273abd10f9f",
+    "documents/design/decisions/DEC-ARCH-003.md": "sha256:cd7bf16ba519d236f7438c1544a56d43655e51f3be22de24b60f98e47be7405c",
+    "documents/design/decisions/DEC-ARCH-004.md": "sha256:879dbee4b2e4eaecb6ee440ee72635d9a835035789ab1769606d09a8a24cec89",
+    "documents/design/decisions/DEC-ARCH-005.md": "sha256:371b6fdaeb102d579bffbd3cabc6fdb5c40a34c2ac5913647a327240ec721f37",
+    "documents/design/domain-boundaries.md": "sha256:623efbe418c09dd68fad6642c5ee4d6525890104d6579870386a3401d14be8ff",
+    "documents/design/technology-constraints.md": "sha256:fa4fd612c6b1749ed14f70b94eaaf16c272b7684ec31e74ab10e312e93c851ef",
+    "documents/planning/backlog.md": "sha256:77490b5821bc6c9be05cb816e4924be1b77f9f8c24f9418eef6bd6dd57f4023d",
+    "documents/planning/feature-dependencies.md": "sha256:d55e064ec2aeef6baa7832fe547b1b27eb5f72ede23f8ddc9cb298e510a6aa3e",
+    "documents/planning/feature-map.md": "sha256:540df1067311924bffe66852e4472d46dd217e9a0fbcef58c3c6e8558159b924",
+    "documents/planning/traceability.md": "sha256:a1e917723ff34d8e63d21715e84bb51bd7c2cfdd5d634ae0e17fb0c13adbdee6",
+    "documents/requirements/business-rules.md": "sha256:606f4274f2c2e0cef4f04a7f40e90d54e6ff1cda02b6ca65d4e0b6bfff4bd28c",
+    "documents/requirements/constraints.md": "sha256:7b79f92d8655cca483c689a8f4fdff048e4f3213c89fbd3c5d6ef1d734a768a3",
+    "documents/requirements/nonfunctional-requirements.md": "sha256:75212478e490df49dff8427b0ceea031e40fab2e74ce3715a55ca11919e3afcc",
+    "documents/requirements/requirements.md": "sha256:c6f0baab28686d833f6fde2080ee75c5a6f6fd82bcb7853a6d896e42f9b02f4a",
+    "documents/requirements/system-context.md": "sha256:49296f718c7ee8d2e12907fdf417a9cd1fb1ead11136223d69143b96aace777c",
+    "documents/requirements/unresolved-issues.md": "sha256:a107fc2f8c303be322dc2b5894799be1b3303c8884199f700c0dbf2a03601da4"
+  },
+  "schema_version": 1,
+  "source_digest": "sha256:d019d7a072aa80ee450e4402a0c7971422cfc0c97d48faffe1c414443ff02c79",
+  "source_path": "documents/features/FEAT-002/tasks.manifest.json",
+  "tasks": [
+    {
+      "acceptance_ids": [
+        "AC-TASK-002-01"
+      ],
+      "dependencies": [],
+      "external_dependencies": [
+        {
+          "feature_id": "FEAT-001",
+          "gate": "implementation-completion"
+        }
+      ],
+      "id": "TASK-002-01",
+      "logical_area": "domain・永続化・migration",
+      "title": "生成状態の永続基盤を実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-002-02"
+      ],
+      "dependencies": [
+        "TASK-002-01"
+      ],
+      "external_dependencies": [
+        {
+          "feature_id": "FEAT-001",
+          "gate": "implementation-completion"
+        }
+      ],
+      "id": "TASK-002-02",
+      "logical_area": "生成処理詳細・公開API",
+      "title": "生成処理詳細画面とdetail・cancel APIを実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-002-03"
+      ],
+      "dependencies": [
+        "TASK-002-02"
+      ],
+      "external_dependencies": [
+        {
+          "feature_id": "FEAT-001",
+          "gate": "implementation-completion"
+        }
+      ],
+      "id": "TASK-002-03",
+      "logical_area": "生成履歴・公開API",
+      "title": "生成履歴画面とlist APIを実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-002-04"
+      ],
+      "dependencies": [
+        "TASK-002-01",
+        "TASK-002-02",
+        "TASK-002-03"
+      ],
+      "external_dependencies": [
+        {
+          "feature_id": "FEAT-001",
+          "gate": "implementation-completion"
+        }
+      ],
+      "id": "TASK-002-04",
+      "logical_area": "新規生成・公開API",
+      "title": "新規生成画面とcreate APIを実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-002-05"
+      ],
+      "dependencies": [
+        "TASK-002-01",
+        "TASK-002-02"
+      ],
+      "external_dependencies": [
+        {
+          "feature_id": "FEAT-001",
+          "gate": "implementation-completion"
+        },
+        {
+          "feature_id": "FEAT-003",
+          "gate": "implementation-completion"
+        }
+      ],
+      "id": "TASK-002-05",
+      "logical_area": "修正生成・公開API",
+      "title": "修正生成画面とsource・create APIを実装する"
+    },
+    {
+      "acceptance_ids": [
+        "AC-TASK-002-06"
+      ],
+      "dependencies": [
+        "TASK-002-01",
+        "TASK-002-03",
+        "TASK-002-04",
+        "TASK-002-05"
+      ],
+      "external_dependencies": [
+        {
+          "feature_id": "FEAT-003",
+          "gate": "implementation-completion"
+        }
+      ],
+      "id": "TASK-002-06",
+      "logical_area": "worker・外部client・HTML検証・版登録回復",
+      "title": "非同期生成pipelineを実装する"
+    }
+  ],
+  "upstream_digests": {
+    "documents/features/FEAT-002/decisions/DEC-FEAT-001.md": "sha256:072022d4b8bf9562031a889d44d5a46392fdd123bd6cfacb350fec41ecf160f5",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-002.md": "sha256:2d67ffbcd46ec7a8f74904e1bba530bc92aaea62b4cd8fafcbeb4a0b879d4ff0",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-003.md": "sha256:1634e6408a2bff035a7d4a1945e41c4dec8e8f4f48e3fb86217e3905a3b96c2f",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-004.md": "sha256:d2fc4abeaa5109ca55d16a96f747e2b954ff4d351d4ae737453f490375f3d69c",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-005.md": "sha256:221a3c0689030a45163226b60c9b5f7b3e6a055550698d164b0c36d394a5feb5",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-006.md": "sha256:de68ad808ad401f18bc008fa03c96f8268763244b6eaa243a0995e47ecb8ba21",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-007.md": "sha256:c8055a2cb55dcaf7becd060ae3f468f970e74235dc0b2d2c80594d8e89b1f6e6",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-009.md": "sha256:50b66dcc42d4eeb7c67ba16b97c7efe2d4b7a45ed8cb1e649dce774e90a86b13",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-010.md": "sha256:5c367040489e54bf04cada74dd2c3c2fa246b940e8502195cfead4c8a75a5345",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-011.md": "sha256:9ec2e12fa1f58e88b26e8430c9b07bbb7101f33ac257e3e1d792b24d9b6f9d25",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-012.md": "sha256:2d800d0f89f70086b4b8d6b3b3cf986d1304673bb31ebb844554af148fff682c",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-013.md": "sha256:51addcf0ca4ad3f7dd6fbbd502d0f008fbe9e0617fa970755d2808a66934d489",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-014.md": "sha256:9ddfffcfb42de7f302258e24e739882a6032dbde2cdd5228ee90653b0660869e",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-015.md": "sha256:1ce464bfd3ca777312f1ba2b334623cbe86241175d3907fb1530aec67fc319e9",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-016.md": "sha256:6ad707f2e7032d9aa3187c6dba6e81dcb91abf9e94d966394f74e85cbcda3e0e",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-017.md": "sha256:ccbaaf7ab7cbc88a6859c6ca9e8f8343b93c2fc0b57b90337014f3c35a508f09",
+    "documents/features/FEAT-002/decisions/DEC-FEAT-018.md": "sha256:d724565a3b99e9e51e8a69ab1a60103f0cbf5ee24b52c7fa15bd626eb8ebd049",
+    "documents/features/FEAT-002/design.md": "sha256:3a1b3b4c9cda8057a80b4feb323b036f1cf6c8af8b14d431a39da03b9ce65ae0",
+    "documents/features/FEAT-002/design/api-flows.md": "sha256:f6504374ecc99b98ce21252a5cdaf4988a26f904dfc1a4afa88fb9301e70b6e1",
+    "documents/features/FEAT-002/design/external-contracts.md": "sha256:6d16c4b97da33937c054c21af79ec3471149fc68b5bc04c1b5456d0e0c454fc2",
+    "documents/features/FEAT-002/design/http-contract.md": "sha256:72ec2b21a1c69d1d4fbd65b838cf672a5596ae806b4b1a977d0da825afa503ef",
+    "documents/features/FEAT-002/design/index.md": "sha256:98f884356639e5578d52ad4edd9a99fbac9adfd303b4e8c0d8bb8954e5b69890",
+    "documents/features/FEAT-002/design/integration-test-specification.md": "sha256:53ef7812e3b8beb2c022e951df688e84dd4df2af45433d0da119641a6e16c69f",
+    "documents/features/FEAT-002/design/operations.md": "sha256:de5074f76653a769d9376468a41472ebcd26374def52acdaa8655b844e44f2a1",
+    "documents/features/FEAT-002/design/outcome-matrix.md": "sha256:0e4cb7baaf700f32e0867561d73075d8b63d02d3f229b75897dc5cad023465ca",
+    "documents/features/FEAT-002/design/runtime-configuration.md": "sha256:817517af14952cdfba0c96fe94ee9de3475ca6a792204a74539b3511e85d7606",
+    "documents/features/FEAT-002/design/screen-specification.md": "sha256:e989a2c26770d32b54375e5fbaf6f654259586644db3bc6e7a5a752f8ef7a761",
+    "documents/features/FEAT-002/design/state-and-persistence.md": "sha256:0490afa380907c70787ac27b936504b967a72236e26937745d5c7dff195aea11",
+    "documents/features/FEAT-002/design/test-strategy.md": "sha256:fecc066979df272602b6434d24505e793eefcdab734af0f488e8d1075f51599a",
+    "documents/features/FEAT-002/design/traceability.md": "sha256:0d17af5e68bf25286c6be4f180202e53228d78d9087246ee3cc63680a9651d9c",
+    "documents/features/FEAT-002/requirements.md": "sha256:4a994e6ed975e5dfc63ab3cc0c417571479f804367525633e55634ff46931647",
+    "documents/features/FEAT-002/tasks.manifest.json": "sha256:d019d7a072aa80ee450e4402a0c7971422cfc0c97d48faffe1c414443ff02c79",
+    "documents/features/FEAT-002/tasks.md": "sha256:0c27faf4617675647d84573d195f270ddf5f2e33f8b3fc68c39ee2f9ec3e491b"
+  }
+}

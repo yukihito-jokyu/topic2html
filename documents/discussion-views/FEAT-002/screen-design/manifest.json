@@ -1,0 +1,13 @@
+{
+  "feature_id": "FEAT-002",
+  "html_digest": "sha256:43b40bf90290c58ae198f74e6ee52899f069d62acef2c3fe2317322050b0ccb3",
+  "html_path": "documents/discussion-views/FEAT-002/screen-design/index.html",
+  "owner_skill": "feature-design",
+  "schema_version": 1,
+  "source_digests": {
+    "documents/features/FEAT-002/design/api-flows.md": "sha256:f6504374ecc99b98ce21252a5cdaf4988a26f904dfc1a4afa88fb9301e70b6e1",
+    "documents/features/FEAT-002/design/http-contract.md": "sha256:72ec2b21a1c69d1d4fbd65b838cf672a5596ae806b4b1a977d0da825afa503ef",
+    "documents/features/FEAT-002/design/screen-specification.md": "sha256:e989a2c26770d32b54375e5fbaf6f654259586644db3bc6e7a5a752f8ef7a761"
+  },
+  "topic_id": "screen-design"
+}
