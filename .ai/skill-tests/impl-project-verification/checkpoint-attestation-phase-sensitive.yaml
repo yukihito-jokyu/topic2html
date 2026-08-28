@@ -1,0 +1,14 @@
+id: impl-project-verification-checkpoint-attestation-phase-sensitive
+target_skill: impl-project-verification
+scenario: checkpoint attestationのHEAD phase境界と既開始attemptのfrozen basisを検証matrixで再現する。
+input_summary: checkpoint pair、同一sessionの依存Task、HEAD進行後のpreflight/implementation、Git ancestry・changed paths/blob・clean、retry/currentness/identityの正常系と反対系。
+expected:
+  - checkpoint-verificationとcheckpoint-conformanceを別matrix行・別eventとして検証する。
+  - HEAD一致時の依存解放、HEAD進行後の新規preflight拒否、pair後preflight前implementationの継続を別ケースで検査する。
+  - base checkpoint、latest head=current、ancestry、changed paths/blob、clean、retry/currentness/identity不一致をfail-closedにする。
+  - dependency_attested_tasks_in_current_sessionをcompletionやexternal dependencyへ昇格しない。
+forbidden:
+  - stale pairを複数Taskへ再利用する。
+  - checkpoint-conformance用のraw evidenceを追加で所有する。
+  - session evidenceをhost ledgerまたはdurable gateへ昇格する。
+related_issue: user-approved-checkpoint-attestation-phase-sensitive

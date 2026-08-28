@@ -411,11 +411,14 @@ def _validate_session_v2_implementation(
     *,
     latest_for_task: bool,
     head_required: bool,
+    expected_base: str | None = None,
 ) -> None:
     revisions = [event.get(name) for name in ("base_revision", "head_revision", "current_revision")]
     if not all(isinstance(value, str) and value for value in revisions):
         raise SessionGateNotSatisfied("implementation revision evidence is incomplete")
     base, head, current = (str(value) for value in revisions)
+    if expected_base is not None and base != expected_base:
+        raise SessionGateNotSatisfied("frozen checkpoint attempt base revision does not match the planning checkpoint")
     if _run_git(root, "rev-parse", "--verify", f"{base}^{{commit}}") != base:
         raise SessionGateNotSatisfied("implementation base revision is not a repository commit")
     if _run_git(root, "rev-parse", "--verify", f"{head}^{{commit}}") != head:
@@ -787,8 +790,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
     )
     if checkpoint_ancestor.returncode != 0:
         raise SessionGateNotSatisfied("planning checkpoint is not an ancestor of current HEAD")
-    if any(event["type"] in SESSION_EVIDENCE_V2_ATTESTATION_TYPES for event in events) and current_head != checkpoint:
-        raise SessionGateNotSatisfied("checkpoint attestation requires the planning checkpoint to be current HEAD")
+    checkpoint_head_current = current_head == checkpoint
     checkpoint_canonical = value.get("checkpoint_canonical_digest")
     if not isinstance(checkpoint_canonical, str) or checkpoint_canonical != _git_tree_digest(root, checkpoint, set(scope)):
         raise SessionGateNotSatisfied("planning checkpoint canonical bytes do not match")
@@ -973,7 +975,9 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
     # A current checkpoint pair is a dependency attestation, not an implementation
     # attempt. Candidate pairs are identified before task-state derivation so the
     # pair itself cannot start or complete a task; a separate normal chain remains
-    # eligible for ordinary start/completion.
+    # eligible for ordinary start/completion. A pair remains reusable only while
+    # its checkpoint is HEAD; after HEAD advances it may support only an attempt
+    # whose preflight was already ordered after the pair and before its implementation.
     checkpoint_pairs: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
     for feature_id, task_id, _task in task_items:
         checkpoint_verification = latest.get(("checkpoint-verification", task_id))
@@ -994,6 +998,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
     feature_completion_order: dict[str, int] = {}
     dependency_attested_tasks: set[str] = set()
     dependency_attestation_order: dict[str, int] = {}
+    frozen_dependency_basis: dict[str, set[str]] = {}
 
     def feature_is_current(feature_id: str) -> bool:
         return all(
@@ -1011,6 +1016,23 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             and dependency_attestation_order.get(dependency, 0) < preflight_order
         )
 
+    def checkpoint_basis_before(limit: int) -> set[str]:
+        basis: set[str] = set()
+        for candidate_id, (_verification, conformance) in sorted(
+            checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
+        ):
+            conformance_order = int(conformance.get("workflow_sequence", 0))
+            if conformance_order >= limit:
+                continue
+            candidate = next(task for _feature_id, task_id, task in task_items if task_id == candidate_id)
+            if all(
+                (dependency in basis)
+                or (dependency in completed_tasks and task_completion_order.get(dependency, 0) < limit)
+                for dependency in (str(value) for value in candidate.get("dependencies", []))
+            ):
+                basis.add(candidate_id)
+        return basis
+
     def derive_actual_tasks(*, include_attestation: bool) -> bool:
         changed = False
         for feature_id, task_id, task in task_items:
@@ -1019,8 +1041,14 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             verification = latest.get(("verification", task_id))
             conformance = latest.get(("conformance", task_id))
             preflight_order = int(preflight.get("workflow_sequence", 0)) if preflight else 0
+            task_attestation = (
+                dependency_attested_tasks
+                if checkpoint_head_current
+                else frozen_dependency_basis.get(task_id, set())
+            )
             local_ready = all(
-                dependency_is_ready(str(dependency), preflight_order, include_attestation=include_attestation)
+                (str(dependency) in completed_tasks and task_completion_order.get(str(dependency), 0) < preflight_order)
+                or (include_attestation and str(dependency) in task_attestation)
                 for dependency in task.get("dependencies", [])
             )
             external_ready = all(
@@ -1083,17 +1111,53 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
     # Add only pairs whose local dependencies are already complete or attested in
     # an earlier DAG position.  External Feature dependencies are intentionally
     # not changed by this projection and remain governed by completed_features.
-    for task_id, (_verification, conformance) in sorted(
-        checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
-    ):
-        task = next(task for _feature_id, candidate_id, task in task_items if candidate_id == task_id)
-        conformance_order = int(conformance.get("workflow_sequence", 0))
-        if all(
-            dependency_is_ready(str(dependency), conformance_order, include_attestation=True)
-            for dependency in task.get("dependencies", [])
+    if checkpoint_head_current:
+        for task_id, (_verification, conformance) in sorted(
+            checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
         ):
-            dependency_attested_tasks.add(task_id)
-            dependency_attestation_order[task_id] = conformance_order
+            task = next(task for _feature_id, candidate_id, task in task_items if candidate_id == task_id)
+            conformance_order = int(conformance.get("workflow_sequence", 0))
+            if all(
+                dependency_is_ready(str(dependency), conformance_order, include_attestation=True)
+                for dependency in task.get("dependencies", [])
+            ):
+                dependency_attested_tasks.add(task_id)
+                dependency_attestation_order[task_id] = conformance_order
+    else:
+        consumed_pairs: set[str] = set()
+        for feature_id, task_id, task in sorted(
+            task_items,
+            key=lambda item: int((latest.get(("preflight", item[1])) or {}).get("workflow_sequence", 0)),
+        ):
+            preflight = latest.get(("preflight", task_id))
+            implementation = latest.get(("implementation", task_id))
+            if not preflight or not implementation:
+                continue
+            if not current_success.get(preflight["id"], False) or not current_success.get(implementation["id"], False):
+                continue
+            preflight_order = int(preflight.get("workflow_sequence", 0))
+            implementation_order = int(implementation.get("workflow_sequence", 0))
+            if implementation_order <= preflight_order:
+                continue
+            basis = checkpoint_basis_before(preflight_order)
+            pair_dependencies = {
+                str(dependency)
+                for dependency in task.get("dependencies", [])
+                if str(dependency) in basis
+            }
+            if not pair_dependencies or pair_dependencies & consumed_pairs:
+                continue
+            if implementation.get("preflight_event_id") != preflight["id"]:
+                continue
+            _validate_session_v2_implementation(
+                root,
+                implementation,
+                latest_for_task=True,
+                head_required=True,
+                expected_base=checkpoint,
+            )
+            frozen_dependency_basis[task_id] = basis
+            consumed_pairs.update(pair_dependencies)
 
     # Attestations may unlock ordinary dependent implementation tasks, but never
     # the attested task.  Re-run the local readiness fixed point with this strictly
@@ -1119,17 +1183,18 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
                     (task_completion_order.get(str(task["id"]), 0) for task in feature["tasks"]),
                     default=0,
                 )
-        for task_id, (_verification, conformance) in sorted(
-            checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
-        ):
-            task = next(task for _feature_id, candidate_id, task in task_items if candidate_id == task_id)
-            conformance_order = int(conformance.get("workflow_sequence", 0))
-            if all(
-                dependency_is_ready(str(dependency), conformance_order, include_attestation=True)
-                for dependency in task.get("dependencies", [])
+        if checkpoint_head_current:
+            for task_id, (_verification, conformance) in sorted(
+                checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
             ):
-                dependency_attested_tasks.add(task_id)
-                dependency_attestation_order[task_id] = conformance_order
+                task = next(task for _feature_id, candidate_id, task in task_items if candidate_id == task_id)
+                conformance_order = int(conformance.get("workflow_sequence", 0))
+                if all(
+                    dependency_is_ready(str(dependency), conformance_order, include_attestation=True)
+                    for dependency in task.get("dependencies", [])
+                ):
+                    dependency_attested_tasks.add(task_id)
+                    dependency_attestation_order[task_id] = conformance_order
         if before_attested == frozenset(dependency_attested_tasks) and before_completed == frozenset(completed_tasks):
             break
     return {
@@ -1687,6 +1752,8 @@ def canonical_scope(root: Path, feature_id: str) -> set[str]:
 def reject_discussion_receipt_paths(root: Path, paths: list[str], context: str) -> None:
     discussion_root = (documents_root(root) / "discussion-views").resolve()
     for relative in paths:
+        if Path(relative).is_absolute():
+            continue
         target = engine.safe_path(root, relative)
         if target == discussion_root or discussion_root in target.parents:
             raise engine.PrototypeError(f"discussion view cannot be {context}: {relative}")
@@ -1712,6 +1779,30 @@ def validate_checkpoint_raw_paths(root: Path, paths: list[str]) -> None:
             raise engine.PrototypeError(f"checkpoint raw evidence cannot be inside the repository: {path}")
         if resolved == temporary_root or temporary_root not in resolved.parents:
             raise engine.PrototypeError(f"checkpoint raw evidence must be under the OS temporary root: {path}")
+
+
+def validate_verification_raw_paths(root: Path, paths: list[str]) -> None:
+    """Validate verification captures without allowing repository raw files to be hidden."""
+    temporary_root = Path(tempfile.gettempdir()).resolve()
+    for raw_path in paths:
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            # Relative paths are retained for the legacy fixture/receipt format;
+            # host clean-status still rejects an untracked repository capture.
+            engine.safe_path(root, raw_path)
+            continue
+        resolved = candidate.resolve()
+        if resolved == temporary_root or temporary_root not in resolved.parents:
+            raise engine.PrototypeError(f"verification raw evidence must be under the OS temporary root: {raw_path}")
+        if candidate.is_symlink() or not candidate.is_file():
+            raise engine.PrototypeError("verification raw evidence must be a regular file")
+        parent = candidate.parent
+        while parent != temporary_root:
+            if parent == parent.parent or parent.is_symlink() or stat.S_IMODE(parent.stat().st_mode) != 0o700:
+                raise engine.PrototypeError("verification raw evidence parent owner/mode is invalid")
+            parent = parent.parent
+        if stat.S_IMODE(candidate.stat().st_mode) != 0o600 or candidate.stat().st_uid != os.getuid():
+            raise engine.PrototypeError("verification raw evidence owner/mode is invalid")
 
 
 def validate_host_checkpoint_identity(
@@ -1759,6 +1850,8 @@ def validate_host_checkpoint_event(
     root: Path,
     ledger: dict[str, dict[str, object]],
     event: dict[str, object],
+    *,
+    allow_advanced_head: bool = False,
 ) -> None:
     """Validate the durable host-ledger checkpoint verification boundary.
 
@@ -1780,15 +1873,15 @@ def validate_host_checkpoint_event(
         raise engine.PrototypeError("checkpoint-verification requires session/revision/canonical/handoff bindings")
     if os.environ.get("CODEX_SESSION_ID") != session_id:
         raise engine.PrototypeError("checkpoint verification session is not active")
-    if _run_git(root, "rev-parse", "--verify", f"{observed_revision}^{{commit}}") != observed_revision or _run_git(root, "rev-parse", "HEAD") != observed_revision:
+    if _run_git(root, "rev-parse", "--verify", f"{observed_revision}^{{commit}}") != observed_revision or (not allow_advanced_head and _run_git(root, "rev-parse", "HEAD") != observed_revision):
         raise engine.PrototypeError("checkpoint verification revision is not the current repository HEAD")
-    status = _run_git(root, "status", "--porcelain=v1")
-    if status and any(
-        not line[3:].strip().startswith("documents/.ai/workflow/receipts/")
-        for line in status.splitlines()
-        if len(line) >= 4
-    ):
-        raise engine.PrototypeError("checkpoint verification requires a clean repository")
+    if allow_advanced_head and _run_git(root, "rev-parse", "HEAD") != observed_revision:
+        if subprocess.run(["git", "merge-base", "--is-ancestor", observed_revision, _run_git(root, "rev-parse", "HEAD")], cwd=root, capture_output=True, check=False).returncode != 0:
+            raise engine.PrototypeError("checkpoint verification revision is not an ancestor of the repository HEAD")
+    try:
+        require_host_clean_status(root, ledger)
+    except SessionGateNotSatisfied as error:
+        raise engine.PrototypeError("checkpoint verification requires a clean repository") from error
     if canonical_digest != engine.subject_digest(root, sorted(canonical_scope(root, feature_id))):
         raise engine.PrototypeError("checkpoint verification canonical digest is stale")
     handoff_path = documents_root(root) / "features" / feature_id / "implementation-handoff.json"
@@ -1827,6 +1920,8 @@ def validate_host_checkpoint_conformance_event(
     root: Path,
     ledger: dict[str, dict[str, object]],
     event: dict[str, object],
+    *,
+    allow_advanced_head: bool = False,
 ) -> None:
     """Require conformance to consume the current verification, without raw ownership."""
     if event.get("type") != "checkpoint-conformance":
@@ -1850,7 +1945,26 @@ def validate_host_checkpoint_conformance_event(
         raise engine.PrototypeError("checkpoint verification and conformance identities must differ")
     if any(field in event for field in ("evidence", "tool_version", "binding", "observed_revision")):
         raise engine.PrototypeError("checkpoint-conformance does not own raw verification evidence")
-    validate_host_checkpoint_event(root, ledger, current_verification)
+    validate_host_checkpoint_event(root, ledger, current_verification, allow_advanced_head=allow_advanced_head)
+
+
+def valid_host_checkpoint_receipt_after_head(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    event_type: str,
+    subject_id: str,
+) -> bool:
+    """Validate a checkpoint receipt without treating its pair as reusable."""
+    event = engine.current_event(ledger, event_type, subject_id)
+    if event is None:
+        return False
+    try:
+        receipt = engine.load_json(receipt_path(root, event))
+        engine._validate_receipt_shape(root, receipt, ledger, event_type)
+        paths = sorted(project_scope(root, ledger, event))
+        return receipt.get("subject", {}).get("paths") == paths and receipt.get("subject", {}).get("digest") == engine.subject_digest(root, paths)
+    except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError):
+        return False
 
 
 def referenced_receipt(root: Path, ledger: dict[str, dict[str, object]], event: dict[str, object], field: str) -> str:
@@ -1950,14 +2064,18 @@ def project_scope(root: Path, ledger: dict[str, dict[str, object]], event: dict[
     if event_type == "verification":
         evidence_paths = [str(item["path"]) for item in event.get("evidence", [])]
         reject_discussion_receipt_paths(root, evidence_paths, "verification evidence")
-        scope.update(evidence_paths)
+        validate_verification_raw_paths(root, evidence_paths)
+        # Absolute OS-temporary captures are bound in receipt.evidence, not in
+        # subject.paths; the latter must remain repository-local and digestable.
+        scope.update(path for path in evidence_paths if not Path(path).is_absolute())
         return scope
     if event_type == "conformance":
         scope.add(referenced_receipt(root, ledger, event, "verification_event_id"))
         verification = ledger[str(event["verification_event_id"])]
         evidence_paths = [str(item["path"]) for item in verification.get("evidence", [])]
         reject_discussion_receipt_paths(root, evidence_paths, "verification evidence")
-        scope.update(evidence_paths)
+        validate_verification_raw_paths(root, evidence_paths)
+        scope.update(path for path in evidence_paths if not Path(path).is_absolute())
         return scope
     raise engine.PrototypeError(f"unsupported project receipt event: {event_type}")
 
@@ -2020,6 +2138,11 @@ def seal_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
     engine._validate_receipt_shape(root, receipt, ledger)
     engine.exclusive_atomic_write_json(final, receipt)
     staging.unlink()
+    staging_lock = staging.with_suffix(staging.suffix + ".lock")
+    if staging_lock.exists():
+        if staging_lock.is_symlink() or not staging_lock.is_file():
+            raise engine.PrototypeError("staging receipt lock is not a regular file")
+        staging_lock.unlink()
     return final
 
 
@@ -2084,6 +2207,186 @@ def implementation_observation(root: Path, event: dict[str, object] | None) -> s
         return "unknown"
 
 
+def _host_receipt_file(path: Path, *, label: str) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise SessionGateNotSatisfied(f"{label} must be a regular file")
+    if path.stat().st_uid != os.getuid() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+        raise SessionGateNotSatisfied(f"{label} owner/mode is invalid")
+
+
+def _host_receipt_lock(path: Path, *, label: str) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise SessionGateNotSatisfied(f"{label} must be a regular file")
+    if path.stat().st_uid != os.getuid() or stat.S_IMODE(path.stat().st_mode) != 0o644 or path.stat().st_size != 0:
+        raise SessionGateNotSatisfied(f"{label} owner/mode/size is invalid")
+
+
+def _host_receipt_stage(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    event: dict[str, object],
+    path: Path,
+) -> None:
+    """Validate a current prepare/bind staging receipt without sealing it."""
+    _host_receipt_file(path, label=f"staging receipt {path}")
+    receipt = engine.load_json(path)
+    engine._validate_receipt_shape(root, receipt, ledger, str(event["type"]))
+    if receipt.get("event_id") != event.get("id") or receipt.get("kind") != event.get("type"):
+        raise SessionGateNotSatisfied("staging receipt event binding is invalid")
+    expected_paths = sorted(project_scope(root, ledger, event))
+    if receipt.get("subject", {}).get("paths") != expected_paths:
+        raise SessionGateNotSatisfied("staging receipt subject binding is stale")
+
+
+def host_receipt_paths(root: Path, ledger: dict[str, dict[str, object]]) -> set[str]:
+    """Validate and return exact current receipt/lock paths allowed as dirty."""
+    allowed: set[str] = set()
+    receipt_root = documents_root(root) / ".ai/workflow/receipts"
+    expected_finals: set[Path] = set()
+    current_staging: set[Path] = set()
+    known_events = [event for event in ledger.values() if event.get("type") in engine.RECEIPT_TYPES]
+    for event in known_events:
+        final = receipt_path(root, event)
+        expected_finals.add(final)
+        if final.exists():
+            _host_receipt_file(final, label=f"sealed receipt {final}")
+            receipt = engine.load_json(final)
+            engine._validate_receipt_shape(root, receipt, ledger, str(event["type"]))
+            if receipt.get("event_id") != event.get("id"):
+                raise SessionGateNotSatisfied("sealed receipt event binding is invalid")
+        current = engine.current_event(ledger, str(event["type"]), str(event["subject_id"]))
+        if current is event:
+            staging = receipt_path(root, event, staging=True)
+            if final.exists() and staging.exists():
+                raise SessionGateNotSatisfied("sealed receipt may not retain a staging JSON")
+            if final.exists():
+                expected_paths = sorted(project_scope(root, ledger, event))
+                if (
+                    receipt.get("subject", {}).get("paths") != expected_paths
+                    or receipt.get("subject", {}).get("digest") != engine.subject_digest(root, expected_paths)
+                ):
+                    raise SessionGateNotSatisfied("sealed current receipt subject binding is stale")
+            if staging.exists():
+                current_staging.add(staging)
+                _host_receipt_stage(root, ledger, event, staging)
+    if receipt_root.is_dir():
+        for directory, _subdirectories, filenames in os.walk(receipt_root, followlinks=False):
+            for filename in filenames:
+                candidate = Path(directory) / filename
+                if candidate.name.endswith(".lock"):
+                    continue
+                if candidate not in expected_finals and candidate not in current_staging:
+                    raise SessionGateNotSatisfied(f"unknown or unreferenced receipt path: {candidate.relative_to(root)}")
+    expected_targets = expected_finals | current_staging
+    for target in expected_targets:
+        lock = target.with_suffix(target.suffix + ".lock")
+        if lock.exists():
+            if target not in expected_finals and target not in current_staging:
+                raise SessionGateNotSatisfied("receipt lock target is not canonical")
+            _host_receipt_lock(lock, label=f"receipt lock {lock}")
+            allowed.add(lock.relative_to(root).as_posix())
+        if target.exists():
+            allowed.add(target.relative_to(root).as_posix())
+    # A lock with no corresponding exact final/current staging target is never
+    # an allowable dirty path, including locks under an otherwise known root.
+    if receipt_root.is_dir():
+        for directory, _subdirectories, filenames in os.walk(receipt_root, followlinks=False):
+            for filename in filenames:
+                if not filename.endswith(".lock"):
+                    continue
+                candidate = Path(directory) / filename
+                target = Path(str(candidate)[:-len(".lock")])
+                if target not in expected_targets:
+                    raise SessionGateNotSatisfied(f"unknown or unreferenced receipt lock: {candidate.relative_to(root)}")
+    return allowed
+
+
+def require_host_clean_status(root: Path, ledger: dict[str, dict[str, object]]) -> None:
+    result = subprocess.run(["git", "status", "--porcelain=v1"], cwd=root, capture_output=True, check=False, text=True)
+    if result.returncode != 0:
+        raise SessionGateNotSatisfied("host repository status is unavailable")
+    allowed = host_receipt_paths(root, ledger)
+    unexpected = []
+    for line in result.stdout.splitlines():
+        if len(line) < 4:
+            unexpected.append(line)
+            continue
+        relative = line[3:].strip()
+        candidate = root / relative.rstrip("/")
+        if relative.endswith("/") and candidate.is_dir():
+            descendants = {
+                (Path(directory) / filename).relative_to(root).as_posix()
+                for directory, _subdirectories, filenames in os.walk(candidate, followlinks=False)
+                for filename in filenames
+            }
+            if descendants and descendants <= allowed:
+                continue
+        if relative not in allowed:
+            unexpected.append(relative)
+    if unexpected:
+        raise SessionGateNotSatisfied("host frozen attempt requires a clean repository outside current workflow receipts")
+
+
+def validate_host_frozen_attempt(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    checkpoint_revision: str,
+    checkpoint_pairs: list[tuple[str, dict[str, object], dict[str, object]]],
+    preflight_event: dict[str, object],
+    implementation_event: dict[str, object],
+) -> None:
+    """Validate a checkpoint-based host attempt after HEAD has advanced."""
+    revisions = [implementation_event.get(name) for name in ("base_revision", "head_revision", "current_revision")]
+    if not all(isinstance(value, str) and value for value in revisions):
+        raise SessionGateNotSatisfied("host frozen attempt revision evidence is incomplete")
+    base, head, current = (str(value) for value in revisions)
+    if base != checkpoint_revision:
+        raise SessionGateNotSatisfied("host frozen attempt base revision does not match the planning checkpoint")
+    for revision in (checkpoint_revision, head, current):
+        if _run_git(root, "rev-parse", "--verify", f"{revision}^{{commit}}") != revision:
+            raise SessionGateNotSatisfied("host frozen attempt revision is not a repository commit")
+    repository_head = _run_git(root, "rev-parse", "HEAD")
+    if head != repository_head or current != repository_head:
+        raise SessionGateNotSatisfied("host frozen attempt is not at the current repository HEAD")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", checkpoint_revision, head], cwd=root, capture_output=True, check=False).returncode != 0:
+        raise SessionGateNotSatisfied("host frozen attempt head is not descended from the planning checkpoint")
+    require_host_clean_status(root, ledger)
+    changed = implementation_event.get("changed_paths")
+    if not isinstance(changed, list) or not changed or not all(isinstance(path, str) and path for path in changed):
+        raise SessionGateNotSatisfied("host frozen attempt changed_paths is malformed")
+    if sorted(str(path) for path in changed) != sorted(_run_git(root, "diff", "--name-only", f"{base}..{head}").splitlines()):
+        raise SessionGateNotSatisfied("host frozen attempt changed_paths does not match git diff")
+    for relative in changed:
+        target = engine.safe_path(root, str(relative))
+        if target.is_symlink() or not target.is_file():
+            raise SessionGateNotSatisfied("host frozen attempt changed path is unavailable")
+    head_digests = implementation_event.get("head_blob_digests")
+    current_digests = implementation_event.get("current_blob_digests")
+    if not isinstance(head_digests, dict) or not isinstance(current_digests, dict) or set(head_digests) != set(changed) or set(current_digests) != set(changed):
+        raise SessionGateNotSatisfied("host frozen attempt blob digests are required for every changed path")
+    for relative in changed:
+        head_bytes = subprocess.run(["git", "show", f"{head}:{relative}"], cwd=root, capture_output=True, check=False)
+        if head_bytes.returncode != 0:
+            raise SessionGateNotSatisfied("host frozen attempt changed path blob is unavailable")
+        expected_digest = "sha256:" + hashlib.sha256(head_bytes.stdout).hexdigest()
+        if head_digests.get(relative) != expected_digest or current_digests.get(relative) != expected_digest:
+            raise SessionGateNotSatisfied("host frozen attempt blob digest mismatch")
+    preflight_order = preflight_event.get("workflow_sequence")
+    implementation_order = implementation_event.get("workflow_sequence")
+    if not checkpoint_pairs or not isinstance(preflight_order, int) or not isinstance(implementation_order, int) or not preflight_order < implementation_order:
+        raise SessionGateNotSatisfied("host frozen attempt requires preflight before implementation")
+    for dependency_task_id, checkpoint_verification, checkpoint_conformance in checkpoint_pairs:
+        checkpoint_order = checkpoint_conformance.get("workflow_sequence")
+        if (
+            checkpoint_verification.get("observed_revision") != checkpoint_revision
+            or checkpoint_conformance.get("subject_id") != dependency_task_id
+            or checkpoint_conformance.get("checkpoint_verification_event_id") != checkpoint_verification.get("id")
+            or not isinstance(checkpoint_order, int)
+            or not checkpoint_order < preflight_order
+        ):
+            raise SessionGateNotSatisfied("host frozen attempt checkpoint pair ordering is invalid")
+
+
 def derive_task_attempt(
     root: Path,
     ledger: dict[str, dict[str, object]],
@@ -2115,6 +2418,61 @@ def derive_task_attempt(
         implementation = "unknown"
     else:
         implementation = implementation_observation(root, implementation_event)
+    task_definition = next((task for feature in feature_inventory(root) for task in feature["tasks"] if str(task["id"]) == task_id), None)
+    frozen_pairs: list[tuple[str, dict[str, object], dict[str, object]]] = []
+    if isinstance(task_definition, dict) and preflight_event and implementation_event:
+        preflight_order = preflight_event.get("workflow_sequence")
+        task_definitions = {
+            str(task["id"]): task
+            for feature in feature_inventory(root)
+            for task in feature["tasks"]
+        }
+        pending_dependencies = [str(dependency) for dependency in task_definition.get("dependencies", [])]
+        visited_dependencies: set[str] = set()
+        while pending_dependencies:
+            dependency = pending_dependencies.pop(0)
+            if dependency in visited_dependencies:
+                continue
+            visited_dependencies.add(dependency)
+            candidate_definition = task_definitions.get(dependency)
+            if isinstance(candidate_definition, dict):
+                pending_dependencies.extend(str(value) for value in candidate_definition.get("dependencies", []))
+            checkpoint_verification = engine.current_event(ledger, "checkpoint-verification", str(dependency))
+            checkpoint_conformance = engine.current_event(ledger, "checkpoint-conformance", str(dependency))
+            if not checkpoint_verification or not checkpoint_conformance or not isinstance(preflight_order, int):
+                continue
+            if checkpoint_conformance.get("checkpoint_verification_event_id") != checkpoint_verification.get("id"):
+                continue
+            if int(checkpoint_conformance.get("workflow_sequence", 0)) >= preflight_order:
+                continue
+            try:
+                validate_host_checkpoint_event(root, ledger, checkpoint_verification, allow_advanced_head=True)
+                validate_host_checkpoint_conformance_event(root, ledger, checkpoint_conformance, allow_advanced_head=True)
+            except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError):
+                continue
+            if not valid_host_checkpoint_receipt_after_head(root, ledger, "checkpoint-verification", str(dependency)) or not valid_host_checkpoint_receipt_after_head(root, ledger, "checkpoint-conformance", str(dependency)):
+                continue
+            if checkpoint_verification.get("outcome") == "pass" and checkpoint_conformance.get("outcome") == "pass":
+                frozen_pairs.append((dependency, checkpoint_verification, checkpoint_conformance))
+    if implementation_event and preflight_event and frozen_pairs:
+        dependency_task_id, checkpoint_verification, checkpoint_conformance = frozen_pairs[0]
+        checkpoint_revision = checkpoint_verification.get("observed_revision")
+        current_head = None
+        try:
+            current_head = _run_git(root, "rev-parse", "HEAD")
+        except SessionGateNotSatisfied:
+            pass
+        if not isinstance(checkpoint_revision, str) or current_head is None:
+            raise SessionGateNotSatisfied("host frozen attempt checkpoint binding is incomplete")
+        if current_head != checkpoint_revision:
+            try:
+                validate_host_frozen_attempt(root, ledger, checkpoint_revision, frozen_pairs, preflight_event, implementation_event)
+            except (SessionGateNotSatisfied, engine.PrototypeError, KeyError, TypeError):
+                # A malformed frozen attempt is an unknown implementation
+                # observation, not an adapter crash.  Downstream status/check
+                # must fail closed and keep the task incomplete.
+                implementation = "unknown"
+                frozen_pairs = []
     current_chain = bool(
         approval
         and preflight_event
@@ -2136,9 +2494,11 @@ def derive_task_attempt(
         "conformance": conformance,
         "implementation": implementation,
         "preflight": preflight,
+        "preflight_event": preflight_event,
         "reviewers_independent": independent,
         "start_order_valid": start_order_valid,
         "verification": verification,
+        "frozen_dependencies": [dependency_task_id for dependency_task_id, _verification, _conformance in frozen_pairs],
     }
     path = receipt_path(root, event)
     try:
@@ -2388,8 +2748,22 @@ def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
         ledger = engine.load_event_ledger(ledger_path, ledger_findings)
         findings.extend({"code": item["code"], "message": item["message"], "severity": item["severity"]} for item in ledger_findings)
         findings = [item for item in findings if item["code"] not in {"WF-PROJECT-REVALIDATION-REQUIRED", "WF-PROJECT-RECEIPT-ADAPTER-REQUIRED"}]
+        # Receipt lifecycle artifacts are part of the production trust
+        # boundary, including for ordinary (non-checkpoint) completions.
+        # Frozen-attempt validation also calls this helper, but relying on
+        # that path alone lets an unrelated staging/lock artifact survive a
+        # normal implementation-completion check.
+        try:
+            host_receipt_paths(root, ledger)
+        except (SessionGateNotSatisfied, engine.PrototypeError, OSError, KeyError, TypeError) as exc:
+            findings.append({
+                "code": "WF-PROJECT-RECEIPT-LIFECYCLE-BLOCKED",
+                "message": str(exc),
+                "severity": "blocking",
+            })
         feature_approvals: dict[str, dict[str, object] | None] = {}
         task_attempts: dict[str, dict[str, object]] = {}
+        frozen_pair_consumers: set[str] = set()
         for feature_id, feature_state in feature_states.items():
             try:
                 discovery = engine.current_event(ledger, "technical-discovery", feature_id)
@@ -2442,9 +2816,38 @@ def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
                         continue
                     if checkpoint_event is None:
                         continue
+                    if checkpoint_type == "checkpoint-conformance":
+                        checkpoint_verification = engine.current_event(ledger, "checkpoint-verification", task_id)
+                    else:
+                        checkpoint_verification = checkpoint_event
+                    observed_checkpoint = checkpoint_verification.get("observed_revision") if checkpoint_verification else None
                     try:
-                        validate_host_checkpoint_event(root, ledger, checkpoint_event)
-                        validate_host_checkpoint_conformance_event(root, ledger, checkpoint_event)
+                        advanced_checkpoint = (
+                            isinstance(observed_checkpoint, str)
+                            and _run_git(root, "rev-parse", "HEAD") != observed_checkpoint
+                            and subprocess.run(
+                                ["git", "merge-base", "--is-ancestor", observed_checkpoint, _run_git(root, "rev-parse", "HEAD")],
+                                cwd=root,
+                                capture_output=True,
+                                check=False,
+                            ).returncode == 0
+                        )
+                    except SessionGateNotSatisfied:
+                        advanced_checkpoint = False
+                    try:
+                        validate_host_checkpoint_event(root, ledger, checkpoint_event, allow_advanced_head=advanced_checkpoint)
+                        validate_host_checkpoint_conformance_event(root, ledger, checkpoint_event, allow_advanced_head=advanced_checkpoint)
+                        if advanced_checkpoint:
+                            # Validation above is still required after HEAD
+                            # advance, but the pair is not reusable for a new
+                            # preflight or another Task.
+                            if not valid_host_checkpoint_receipt_after_head(root, ledger, "checkpoint-verification", task_id) or not valid_host_checkpoint_receipt_after_head(root, ledger, "checkpoint-conformance", task_id):
+                                findings.append({
+                                    "code": "WF-PROJECT-CHECKPOINT-RECEIPT-STALE",
+                                    "message": f"checkpoint pair: {task_id}",
+                                    "severity": "blocking",
+                                })
+                            continue
                         checkpoint_state, _checkpoint_identity, _checkpoint = current_receipt_state(
                             root, ledger, checkpoint_type, task_id
                         )
@@ -2460,14 +2863,48 @@ def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
                             "message": f"{checkpoint_type}: {task_id}: {exc}",
                             "severity": "blocking",
                         })
+                        # Preserve the existing stale-receipt routing when the
+                        # sealed bytes/event binding are invalid.  Repository
+                        # dirty or unknown staging remains BLOCKED only.
+                        if checkpoint_event is not None:
+                            try:
+                                sealed = engine.load_json(receipt_path(root, checkpoint_event))
+                                engine._validate_receipt_shape(root, sealed, ledger, checkpoint_type)
+                            except (engine.PrototypeError, KeyError, TypeError):
+                                findings.append({
+                                    "code": "WF-PROJECT-CHECKPOINT-RECEIPT-STALE",
+                                    "message": f"{checkpoint_type}: {task_id}",
+                                    "severity": "blocking",
+                                })
             planning_identities = {str(event["identity"]) for event in (design, provenance, implementability) if event}
             feature_inventory_item = next(item for item in inventory if item["feature_id"] == feature_id)
             for task in feature_inventory_item["tasks"]:
                 task_id = str(task["id"])
                 task_attempts[task_id] = derive_task_attempt(root, ledger, task_id, feature_approvals[feature_id], planning_identities)
+                frozen_dependencies = set(task_attempts[task_id].get("frozen_dependencies", []))
+                if frozen_dependencies & frozen_pair_consumers:
+                    task_attempts[task_id]["frozen_dependencies"] = []
+                else:
+                    frozen_pair_consumers.update(frozen_dependencies)
+
+        inventories = inventory
+        checkpoint_attested_tasks: set[str] = set()
+        checkpoint_attestation_order: dict[str, int] = {}
+        for feature in inventories:
+            for task in feature["tasks"]:
+                task_id = str(task["id"])
+                try:
+                    verification = engine.current_event(ledger, "checkpoint-verification", task_id)
+                    conformance = engine.current_event(ledger, "checkpoint-conformance", task_id)
+                    if verification and conformance and conformance.get("checkpoint_verification_event_id") == verification.get("id"):
+                        checkpoint_revision = verification.get("observed_revision")
+                        if isinstance(checkpoint_revision, str) and _run_git(root, "rev-parse", "HEAD") == checkpoint_revision and valid_current_receipt(root, ledger, "checkpoint-verification", task_id) and valid_current_receipt(root, ledger, "checkpoint-conformance", task_id):
+                            checkpoint_attested_tasks.add(task_id)
+                            checkpoint_attestation_order[task_id] = int(conformance.get("workflow_sequence", 0))
+                except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError):
+                    continue
 
         completed_tasks: set[str] = set()
-        inventories = inventory
         changed = True
         while changed:
             changed = False
@@ -2481,10 +2918,24 @@ def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
                 for task in feature["tasks"]:
                     task_id = str(task["id"])
                     attempt = task_attempts[task_id]
-                    local_ready = all(str(dependency) in completed_tasks for dependency in task["dependencies"])
+                    local_ready = all(
+                        str(dependency) in completed_tasks
+                        or (
+                            str(dependency) in checkpoint_attested_tasks
+                            and checkpoint_attestation_order.get(str(dependency), 0) < int((task_attempts[task_id].get("preflight_event") or {}).get("workflow_sequence", 0))
+                        )
+                        or str(dependency) in task_attempts[task_id].get("frozen_dependencies", [])
+                        for dependency in task["dependencies"]
+                    )
                     external_ready = all(str(dependency["feature_id"]) in completed_feature_set for dependency in task["external_dependencies"])
                     dependencies_ready = local_ready and external_ready
-                    start_ready = bool(feature_id in ready_features and dependencies_ready and attempt["preflight"] == "current" and attempt["start_order_valid"])
+                    start_ready = bool(
+                        task_id not in checkpoint_attested_tasks
+                        and feature_id in ready_features
+                        and dependencies_ready
+                        and attempt["preflight"] == "current"
+                        and attempt["start_order_valid"]
+                    )
                     completion_ready = bool(
                         start_ready
                         and attempt["attempt_chain"] == "current"

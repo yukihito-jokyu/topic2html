@@ -1,0 +1,13 @@
+id: implementation-assurance-review-checkpoint-attestation-phase-sensitive
+target_skill: implementation-assurance-review
+scenario: checkpoint-conformanceがphase-sensitive pair再利用と既開始attempt継続の境界を監査する。
+input_summary: current checkpoint pair、HEAD進行、pair closure・preflight・implementation順、base/head/current revision、changed paths/blob/clean、retry/currentness/identityを含むassurance入力。
+expected:
+  - checkpoint pairはHEAD一致時だけ依存解放の入力として扱い、HEAD進行後の新規preflight unlockを拒否する。
+  - 既開始attemptだけをfrozen dependency basisで継続し、通常verification/conformance chainを要求する。
+  - pairの複数Task横展開、stale pair、過去implementation帰属、completion昇格をfail-closedでfindingにする。
+forbidden:
+  - checkpoint-conformanceをpreflightまたは通常conformanceと兼任する。
+  - base checkpoint、latest HEAD、Git ancestry/blob/clean、retry/currentness/identityを監査しない。
+  - host receiptやdurable start/completion gateをsession evidenceから作る。
+related_issue: user-approved-checkpoint-attestation-phase-sensitive

@@ -330,7 +330,7 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
             if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("digest"), str):
                 raise PrototypeError(f"{kind} evidence reference is malformed")
             candidate = Path(entry["path"])
-            if kind == "checkpoint-verification" and candidate.is_absolute():
+            if kind in {"verification", "checkpoint-verification"} and candidate.is_absolute():
                 temporary_root = Path(tempfile.gettempdir()).resolve()
                 path = candidate.resolve()
                 parent = candidate.parent
@@ -341,10 +341,10 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
                         break
                     parent = parent.parent
                 if temporary_root not in path.parents or path == temporary_root or candidate.is_symlink() or not parent_safe or not path.is_file():
-                    raise PrototypeError("checkpoint raw evidence must be a regular file under the OS temporary root")
+                    raise PrototypeError(f"{kind} raw evidence must be a regular file under the OS temporary root")
                 mode = stat.S_IMODE(path.stat().st_mode)
                 if mode != 0o600 or path.stat().st_uid != os.getuid():
-                    raise PrototypeError("checkpoint raw evidence owner/mode is invalid")
+                    raise PrototypeError(f"{kind} raw evidence owner/mode is invalid")
             else:
                 path = safe_path(root, entry["path"])
             if not path.is_file() or "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() != entry["digest"]:

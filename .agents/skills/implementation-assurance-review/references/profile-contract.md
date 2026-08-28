@@ -14,6 +14,9 @@
 - `checkpoint-verification → checkpoint-conformance → preflight`の参照順、別identity、同一current checkpoint、retryのsequence/直前`supersedes`を確認する。片側欠落、stale、順序逆転、identity衝突、過去eventの再利用は`failed`または`changes_requested`としてfail-closedにする。
 - checkpointが直接観測した依存Taskだけを`dependency_attested_tasks_in_current_session`へ投影できる。投影は同一sessionの依存解放に限定し、Task/Feature completion、通常の`implementation-completion`、host ledger completion、`external_dependencies`の充足を導出しない。
 - historical implementation attributionを禁止する。過去のimplementation、verification、conformance、completionをcurrent checkpointの適合・依存attestationとして再利用しない。
+- pairは`HEAD == checkpoint`時だけ新規preflightのdependency basisへ再利用できる。HEAD advance後はstale pairを新規preflightまたは複数Taskへ横展開せず、pair closure < preflight < implementationの既開始attemptだけを、直接preflight参照、`base_revision == checkpoint`、checkpoint ancestor、latest head/current==repo HEAD、changed paths/blob/clean、retry/currentness/identityの再検証後にfrozen basisで継続させる。
+- host ledgerのcheckpoint frozen basisを使うimplementationだけにchanged pathsと完全一致する`head_blob_digests`/`current_blob_digests` sha256 mapを要求し、通常・historical implementationには遡及せず、HEAD advance後もcheckpoint pairのancestor/raw/approval/currentnessを検証する。
+- host clean判定はcurrent receiptと検証済みlock/stagingだけを除外し、未知untracked、repo内raw、未参照・改変sealed receipt、任意`.ai`を不成立とする。
 - `checkpoint-conformance`は実装後`conformance`、実装前`preflight`、および`checkpoint-verification`と兼任せず、別reviewer identity・別eventを作る。`host_ledger`では別receiptも作成し、`session_evidence`ではreceiptを生成・要求しない。
 
 ## Conformance

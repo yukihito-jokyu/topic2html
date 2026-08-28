@@ -106,6 +106,9 @@ class WorkflowPrototypeTest(unittest.TestCase):
         checkpoint_outcome: str = "pass",
         conformance_outcome: str = "pass",
         two_features: bool = False,
+        dependent_task: bool = False,
+        multiple_dependencies: bool = False,
+        third_task: bool = False,
     ) -> tuple[tempfile.TemporaryDirectory[str], Path, Path, dict, Path, str, str, str]:
         """Build a clean Git repository and complete the production receipt pair."""
         temporary = tempfile.TemporaryDirectory()
@@ -138,8 +141,58 @@ class WorkflowPrototypeTest(unittest.TestCase):
                 "id": "TASK-002-03",
                 "logical_area": "verification",
                 "title": "Build",
-            }],
+            }]
+            + ([{
+                "acceptance_ids": ["AC-TASK-002-04"],
+                "dependencies": ["TASK-002-03"] + (["TASK-002-05"] if multiple_dependencies else []),
+                "external_dependencies": [],
+                "id": "TASK-002-04",
+                "logical_area": "verification",
+                "title": "Dependent build",
+            }] if dependent_task else [])
+            + ([{
+                "acceptance_ids": ["AC-TASK-002-05"],
+                "dependencies": ["TASK-002-03"],
+                "external_dependencies": [],
+                "id": "TASK-002-05",
+                "logical_area": "verification",
+                "title": "Later dependent build",
+            }] if third_task else []),
         })
+        if dependent_task:
+            task_file.write_text(
+                task_file.read_text(encoding="utf-8")
+                + "\n## TASK-002-04 Dependent build\n\n"
+                + "<!-- acceptance-owner: AC-TASK-002-04 -->\n\n"
+                + "**受け入れ基準:** dependent works\n",
+                encoding="utf-8",
+            )
+            if multiple_dependencies:
+                task_file.write_text(
+                    task_file.read_text(encoding="utf-8")
+                    + "\n## TASK-002-05 Missing prerequisite\n\n"
+                    + "<!-- acceptance-owner: AC-TASK-002-05 -->\n\n"
+                    + "**受け入れ基準:** missing\n",
+                    encoding="utf-8",
+                )
+                manifest = workflowctl.load_json(documents / "features/FEAT-002/tasks.manifest.json")
+                manifest["tasks"].append({
+                    "acceptance_ids": ["AC-TASK-002-05"],
+                    "dependencies": [],
+                    "external_dependencies": [],
+                    "id": "TASK-002-05",
+                    "logical_area": "verification",
+                    "title": "Missing prerequisite",
+                })
+                workflowctl.atomic_write_json(documents / "features/FEAT-002/tasks.manifest.json", manifest)
+            if third_task:
+                task_file.write_text(
+                    task_file.read_text(encoding="utf-8")
+                    + "\n## TASK-002-05 Later dependent build\n\n"
+                    + "<!-- acceptance-owner: AC-TASK-002-05 -->\n\n"
+                    + "**受け入れ基準:** later\n",
+                    encoding="utf-8",
+                )
         if two_features:
             feature_three = documents / "features/FEAT-003"
             (feature_three / "requirements.md").parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +319,159 @@ class WorkflowPrototypeTest(unittest.TestCase):
         project_adapter.seal_project_receipt(root, ledger_path, conformance_event["id"])
         self.addCleanup(raw_directory.cleanup)
         return temporary, root, ledger_path, checkpoint_event, raw_path, checkpoint, canonical, handoff
+
+    def production_dependent_attempt_fixture(self, *, later_task: bool = False) -> tuple[tempfile.TemporaryDirectory[str], Path, Path, str, str, list[str]]:
+        """Create a real host-ledger pair→dependent attempt ending at a Git HEAD."""
+        temporary, root, ledger_path, _pair_event, _raw, checkpoint, _canonical, _handoff = self.production_checkpoint_fixture(
+            dependent_task=True,
+            third_task=later_task,
+        )
+        ledger = workflowctl.load_json(ledger_path)
+        preflight = {
+            "approval_event_id": "EV-APPROVAL",
+            "assertion": "dependent implementation start conditions are satisfied",
+            "assertion_digest": "",
+            "id": "EV-PREFLIGHT-B",
+            "identity": "preflight-reviewer-b",
+            "outcome": "pass",
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-04",
+            "type": "preflight",
+            "workflow_sequence": 8,
+        }
+        preflight["assertion_digest"] = "sha256:" + hashlib.sha256(preflight["assertion"].encode()).hexdigest()
+        ledger["events"].append(preflight)
+        workflowctl.atomic_write_json(ledger_path, ledger)
+        project_adapter.prepare_project_receipt(root, ledger_path, preflight["id"])
+        project_adapter.bind_project_receipt(root, ledger_path, preflight["id"])
+        project_adapter.seal_project_receipt(root, ledger_path, preflight["id"])
+        later_preflight = None
+        if later_task:
+            later_preflight = {
+                "approval_event_id": "EV-APPROVAL",
+                "assertion": "later implementation start conditions are satisfied",
+                "assertion_digest": "",
+                "id": "EV-PREFLIGHT-C",
+                "identity": "preflight-reviewer-c",
+                "outcome": "pass",
+                "sequence": 1,
+                "source": "orchestrator-run-event",
+                "subject_id": "TASK-002-05",
+                "type": "preflight",
+                "workflow_sequence": 9,
+            }
+            later_preflight["assertion_digest"] = "sha256:" + hashlib.sha256(later_preflight["assertion"].encode()).hexdigest()
+            ledger["events"].append(later_preflight)
+            workflowctl.atomic_write_json(ledger_path, ledger)
+            project_adapter.prepare_project_receipt(root, ledger_path, later_preflight["id"])
+            project_adapter.bind_project_receipt(root, ledger_path, later_preflight["id"])
+            project_adapter.seal_project_receipt(root, ledger_path, later_preflight["id"])
+
+        changed_paths = ["backend/usecase/dependent_a.go", "backend/usecase/dependent_b.go"]
+        for path in changed_paths:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("package usecase\n\n// dependent implementation\n", encoding="utf-8")
+        subprocess.run(["git", "add", *changed_paths], cwd=root, check=True)
+        subprocess.run(["git", "commit", "--only", "-qm", "dependent implementation", "--", *changed_paths], cwd=root, check=True)
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        blob_digests = {path: project_adapter.digest(root / path) for path in changed_paths}
+        implementation = {
+            "assertion": "dependent implementation observed",
+            "assertion_digest": "",
+            "base_revision": checkpoint,
+            "changed_paths": changed_paths,
+            "current_blob_digests": blob_digests,
+            "current_revision": head,
+            "head_blob_digests": blob_digests,
+            "head_revision": head,
+            "id": "EV-IMPLEMENT-B",
+            "identity": "implementation-agent-b",
+            "outcome": "observed",
+            "preflight_event_id": preflight["id"],
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-04",
+            "type": "implementation",
+            "workflow_sequence": 10,
+        }
+        implementation["assertion_digest"] = "sha256:" + hashlib.sha256(implementation["assertion"].encode()).hexdigest()
+        ledger["events"].append(implementation)
+        later_implementation = None
+        if later_preflight is not None:
+            later_implementation = dict(implementation)
+            later_implementation.update({
+                "assertion": "later implementation observed",
+                "id": "EV-IMPLEMENT-C",
+                "identity": "implementation-agent-c",
+                "preflight_event_id": later_preflight["id"],
+                "subject_id": "TASK-002-05",
+            })
+            later_implementation["assertion_digest"] = "sha256:" + hashlib.sha256(later_implementation["assertion"].encode()).hexdigest()
+            later_implementation["workflow_sequence"] = 11
+            ledger["events"].append(later_implementation)
+        workflowctl.atomic_write_json(ledger_path, ledger)
+
+        raw_directory = tempfile.TemporaryDirectory()
+        raw_path = Path(raw_directory.name) / "verification.json"
+        capture = subprocess.run(
+            [
+                sys.executable,
+                str(PROTOTYPE_ROOT / "capture_command.py"),
+                "--root", str(root),
+                "--output", str(raw_path),
+                "--profile", "verification",
+                "--", sys.executable, "-c", "pass",
+            ],
+            cwd=PROTOTYPE_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"},
+        )
+        self.assertEqual(capture.returncode, 0, capture.stderr)
+        verification = {
+            "assertion": "dependent verification passed",
+            "assertion_digest": "",
+            "evidence": [{"digest": project_adapter.digest(raw_path), "path": raw_path.resolve().as_posix()}],
+            "id": "EV-VERIFY-B",
+            "identity": "verification-agent-b",
+            "implementation_event_id": implementation["id"],
+            "outcome": "pass",
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-04",
+            "type": "verification",
+            "workflow_sequence": 12,
+            "tool_version": "capture fixture",
+        }
+        verification["assertion_digest"] = "sha256:" + hashlib.sha256(verification["assertion"].encode()).hexdigest()
+        conformance = {
+            "assertion": "dependent implementation conforms",
+            "assertion_digest": "",
+            "id": "EV-CONFORMANCE-B",
+            "identity": "conformance-reviewer-b",
+            "implementation_event_id": implementation["id"],
+            "outcome": "pass",
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-04",
+            "type": "conformance",
+            "verification_event_id": verification["id"],
+            "workflow_sequence": 13,
+        }
+        conformance["assertion_digest"] = "sha256:" + hashlib.sha256(conformance["assertion"].encode()).hexdigest()
+        ledger["events"].extend([verification, conformance])
+        workflowctl.atomic_write_json(ledger_path, ledger)
+        for event in (verification, conformance):
+            project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+            project_adapter.bind_project_receipt(root, ledger_path, event["id"])
+            project_adapter.seal_project_receipt(root, ledger_path, event["id"])
+        self.addCleanup(raw_directory.cleanup)
+        return temporary, root, ledger_path, head, checkpoint, changed_paths
 
     def test_production_host_checkpoint_pair_subject_excludes_raw(self) -> None:
         temporary, root, ledger_path, checkpoint_event, raw_path, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
@@ -505,6 +711,243 @@ class WorkflowPrototypeTest(unittest.TestCase):
         self.assertEqual(workflowctl.load_json(raw_path)["schema_version"], 1)
         self.assertEqual(workflowctl.load_json(ledger_path)["schema_version"], 2)
         self.assertEqual(workflowctl.load_json(project_adapter.receipt_path(root, event))["schema_version"], 3)
+
+    def test_production_pair_to_dependent_task_completion_uses_real_head_and_temp_raw(self) -> None:
+        temporary, root, ledger_path, head, checkpoint, changed_paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        self.assertNotEqual(head, checkpoint)
+        implementation = next(event for event in workflowctl.load_json(ledger_path)["events"] if event["id"] == "EV-IMPLEMENT-B")
+        self.assertEqual(implementation["changed_paths"], changed_paths)
+        self.assertEqual(set(implementation["head_blob_digests"]), set(changed_paths))
+        self.assertEqual(implementation["head_revision"], head)
+        report = project_adapter.status(root, ledger_path)
+        dependent = report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-04"]
+        self.assertEqual(dependent["start_gate"], "ready")
+        self.assertEqual(dependent["completion_gate"], "verified")
+        self.assertEqual(report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-03"]["completion_gate"], "blocked")
+        self.assertNotEqual(report["state"]["features"]["FEAT-002"]["current_gate"], "implementation_completed")
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-completion", "--subject-id", "TASK-002-04",
+            ]),
+            0,
+        )
+
+    def test_production_host_clean_status_allows_only_current_receipts(self) -> None:
+        temporary, root, ledger_path, _head, _checkpoint, _paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        cases = {
+            "product": root / "backend/usecase/product-dirty.go",
+            "raw": root / "evidence/runs/unreferenced.json",
+            "unknown_receipt": root / "documents/.ai/workflow/receipts/FEAT-002/unknown.json",
+        }
+        for name, target in cases.items():
+            with self.subTest(name=name):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("dirty\n", encoding="utf-8")
+                report = project_adapter.status(root, ledger_path)
+                self.assertNotEqual(
+                    project_adapter.main([
+                        "check", str(root), "--event-ledger", str(ledger_path),
+                        "--gate", "implementation-completion", "--subject-id", "TASK-002-04",
+                    ]),
+                    0,
+                )
+                self.assertTrue(report["finding_count"] >= 0)
+                target.unlink()
+
+    def test_production_host_rejects_mutated_or_unreferenced_sealed_receipt(self) -> None:
+        temporary, root, ledger_path, _head, _checkpoint, _paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        receipt = project_adapter.receipt_path(
+            root,
+            next(event for event in workflowctl.load_json(ledger_path)["events"] if event["id"] == "EV-VERIFY-B"),
+        )
+        original = receipt.read_bytes()
+        receipt.write_bytes(original + b"mutated\n")
+        report = project_adapter.status(root, ledger_path)
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-completion", "--subject-id", "TASK-002-04",
+            ]),
+            1,
+        )
+        self.assertEqual(report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-04"]["completion_gate"], "blocked")
+        receipt.write_bytes(original)
+
+    def test_production_host_receipt_exclusion_requires_valid_lifecycle_artifacts(self) -> None:
+        temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        final = project_adapter.receipt_path(root, event)
+        staging = project_adapter.receipt_path(root, event, staging=True)
+        lock = final.with_suffix(final.suffix + ".lock")
+        self.assertTrue(final.is_file())
+        self.assertFalse(staging.exists())
+        self.assertTrue(lock.is_file())
+        self.assertEqual(lock.stat().st_size, 0)
+        self.assertEqual(project_adapter.status(root, ledger_path)["finding_count"], 0)
+
+        for mutation in ("staging-bytes", "staging-wrong-event", "staging-wrong-upstream", "unreferenced-final", "unknown-lock", "lock-nonempty", "lock-mode", "lock-symlink"):
+            with self.subTest(mutation=mutation):
+                if mutation == "staging-bytes":
+                    staging.parent.mkdir(parents=True, exist_ok=True)
+                    staging.write_bytes(b"not json\n")
+                elif mutation == "staging-wrong-event":
+                    staging.parent.mkdir(parents=True, exist_ok=True)
+                    value = workflowctl.load_json(final)
+                    value["event_id"] = "EV-UNKNOWN"
+                    workflowctl.atomic_write_json(staging, value)
+                elif mutation == "staging-wrong-upstream":
+                    staging.parent.mkdir(parents=True, exist_ok=True)
+                    value = workflowctl.load_json(final)
+                    value["upstream_events"] = {}
+                    workflowctl.atomic_write_json(staging, value)
+                elif mutation == "unreferenced-final":
+                    target = final.with_name("unreferenced.json")
+                    target.write_bytes(final.read_bytes())
+                elif mutation == "unknown-lock":
+                    target = final.with_name("unreferenced.json.lock")
+                    target.write_bytes(b"")
+                elif mutation == "lock-nonempty":
+                    lock.write_bytes(b"unexpected lock content\n")
+                elif mutation == "lock-mode":
+                    lock.chmod(0o600)
+                else:
+                    target = lock.with_name("final-lock-target")
+                    target.write_bytes(b"")
+                    lock.unlink()
+                    lock.symlink_to(target)
+                report = project_adapter.status(root, ledger_path)
+                self.assertGreater(report["finding_count"], 0)
+                self.assertEqual(
+                    project_adapter.main([
+                        "check", str(root), "--event-ledger", str(ledger_path),
+                        "--gate", "implementation-start", "--subject-id", "TASK-002-03",
+                    ]),
+                    1,
+                )
+                if staging.exists():
+                    staging.unlink()
+                staging_lock = staging.with_suffix(staging.suffix + ".lock")
+                if staging_lock.exists():
+                    staging_lock.unlink()
+                if lock.is_symlink():
+                    lock.unlink()
+                    lock.write_bytes(b"")
+                lock.chmod(0o644)
+                target = lock.with_name("final-lock-target")
+                if target.exists():
+                    target.unlink()
+                for unknown in (final.with_name("unreferenced.json"), final.with_name("unreferenced.json.lock")):
+                    if unknown.exists():
+                        unknown.unlink()
+
+        temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture(
+            dependent_task=True,
+        )
+        self.addCleanup(temporary.cleanup)
+        preflight = {
+            "approval_event_id": "EV-APPROVAL",
+            "assertion": "staging preflight is valid",
+            "assertion_digest": "",
+            "id": "EV-PREFLIGHT-STAGING",
+            "identity": "staging-preflight-reviewer",
+            "outcome": "pass",
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-04",
+            "type": "preflight",
+            "workflow_sequence": 8,
+        }
+        preflight["assertion_digest"] = "sha256:" + hashlib.sha256(preflight["assertion"].encode()).hexdigest()
+        ledger = workflowctl.load_json(ledger_path)
+        ledger["events"].append(preflight)
+        workflowctl.atomic_write_json(ledger_path, ledger)
+        project_adapter.prepare_project_receipt(root, ledger_path, preflight["id"])
+        project_adapter.bind_project_receipt(root, ledger_path, preflight["id"])
+        staging = project_adapter.receipt_path(root, preflight, staging=True)
+        self.assertTrue(staging.is_file())
+        self.assertFalse(project_adapter.receipt_path(root, preflight).exists())
+        self.assertEqual(project_adapter.status(root, ledger_path)["finding_count"], 0)
+        project_adapter.seal_project_receipt(root, ledger_path, preflight["id"])
+        self.assertFalse(staging.exists())
+
+    def test_production_frozen_attempt_matrix_is_fail_closed(self) -> None:
+        mutations = ("missing", "extra", "deleted", "current-drift", "base", "head", "ancestry", "dirty")
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                temporary, root, ledger_path, _head, checkpoint, changed_paths = self.production_dependent_attempt_fixture()
+                ledger = workflowctl.load_json(ledger_path)
+                implementation = next(event for event in ledger["events"] if event["id"] == "EV-IMPLEMENT-B")
+                original_event = json.loads(json.dumps(implementation))
+                target = root / changed_paths[0]
+                if mutation == "missing":
+                    implementation["changed_paths"] = changed_paths[1:]
+                elif mutation == "extra":
+                    implementation["changed_paths"] = changed_paths + ["backend/usecase/extra.go"]
+                elif mutation == "deleted":
+                    target.unlink()
+                elif mutation == "current-drift":
+                    target.write_text("package usecase\n\n// drift\n", encoding="utf-8")
+                elif mutation == "base":
+                    implementation["base_revision"] = implementation["head_revision"]
+                elif mutation == "head":
+                    implementation["head_revision"] = "0" * 40
+                elif mutation == "ancestry":
+                    implementation["base_revision"] = implementation["head_revision"]
+                elif mutation == "dirty":
+                    target.write_text("package usecase\n\n// dirty\n", encoding="utf-8")
+                workflowctl.atomic_write_json(ledger_path, ledger)
+                report = project_adapter.status(root, ledger_path)
+                task = report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-04"]
+                self.assertEqual(task["completion_gate"], "blocked")
+                self.assertEqual(
+                    project_adapter.main([
+                        "check", str(root), "--event-ledger", str(ledger_path),
+                        "--gate", "implementation-completion", "--subject-id", "TASK-002-04",
+                    ]),
+                    1,
+                )
+                if mutation == "deleted":
+                    target.write_text("package usecase\n\n// dependent implementation\n", encoding="utf-8")
+                elif mutation in {"current-drift", "dirty"}:
+                    target.write_bytes(subprocess.run(["git", "show", f"{original_event['head_revision']}:{changed_paths[0]}"], cwd=root, check=True, capture_output=True).stdout)
+                temporary.cleanup()
+
+    def test_production_multiple_dependencies_last_missing_stays_blocked(self) -> None:
+        temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture(
+            dependent_task=True,
+            multiple_dependencies=True,
+        )
+        self.addCleanup(temporary.cleanup)
+        report = project_adapter.status(root, ledger_path)
+        task = report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-04"]
+        self.assertEqual(task["dependencies"], "blocked")
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-start", "--subject-id", "TASK-002-04",
+            ]),
+            1,
+        )
+
+    def test_production_later_dependent_task_cannot_reuse_consumed_pair(self) -> None:
+        temporary, root, ledger_path, _head, _checkpoint, _paths = self.production_dependent_attempt_fixture(later_task=True)
+        self.addCleanup(temporary.cleanup)
+        report = project_adapter.status(root, ledger_path)
+        tasks = report["state"]["features"]["FEAT-002"]["tasks"]
+        self.assertEqual(tasks["TASK-002-04"]["frozen_dependencies"], ["TASK-002-03"])
+        self.assertEqual(tasks["TASK-002-05"]["frozen_dependencies"], [])
+        self.assertEqual(tasks["TASK-002-05"]["completion_gate"], "blocked")
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-start", "--subject-id", "TASK-002-05",
+            ]),
+            1,
+        )
 
     def test_broken_fixture_detects_contract_and_dependency_closure_staleness(self) -> None:
         result = workflowctl.scan(PROTOTYPE_ROOT / "fixtures" / "broken", LEDGER)
@@ -1341,8 +1784,81 @@ class WorkflowPrototypeTest(unittest.TestCase):
             (root / "non-canonical.txt").write_text("advance\n", encoding="utf-8")
             git("add", "non-canonical.txt")
             git("commit", "-qm", "advance head")
-            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
-                project_adapter.session_evidence_status_v2(root, envelope_path)
+            advanced = json.loads(json.dumps(envelope))
+            envelope_path.write_text(json.dumps(advanced, sort_keys=True) + "\n", encoding="utf-8")
+            self.assertNotEqual(git("rev-parse", "HEAD"), checkpoint)
+            report = project_adapter.session_evidence_status_v2(root, envelope_path)
+            self.assertEqual(report["dependency_attested_tasks_in_current_session"], [])
+            self.assertEqual(report["implementation_ready_tasks_in_current_session"], [])
+            head = git("rev-parse", "HEAD")
+            implementation = {
+                "base_revision": checkpoint,
+                "canonical_digest": canonical,
+                "changed_paths": ["non-canonical.txt"],
+                "current_blob_digests": {"non-canonical.txt": project_adapter.digest(root / "non-canonical.txt")},
+                "current_revision": head,
+                "feature_id": "FEAT-001",
+                "head_blob_digests": {"non-canonical.txt": project_adapter.digest(root / "non-canonical.txt")},
+                "head_revision": head,
+                "id": "ATT-9",
+                "identity": "implementation-after-checkpoint",
+                "outcome": "observed",
+                "preflight_event_id": "ATT-7",
+                "sequence": 1,
+                "session_id": "SESSION-001",
+                "subject_id": "TASK-001-02",
+                "type": "implementation",
+                "workflow_sequence": 8,
+            }
+            advanced["events"].append(implementation)
+            envelope_path.write_text(json.dumps(advanced, sort_keys=True) + "\n", encoding="utf-8")
+            report = project_adapter.session_evidence_status_v2(root, envelope_path)
+            self.assertEqual(report["dependency_attested_tasks_in_current_session"], [])
+            self.assertEqual(report["implementation_ready_tasks_in_current_session"], ["TASK-001-02"])
+            verification_path = Path(directory) / "verification-after-checkpoint.json"
+            capture = subprocess.run([
+                sys.executable,
+                str(PROTOTYPE_ROOT / "capture_command.py"),
+                "--root", str(root),
+                "--output", str(verification_path),
+                "--profile", "verification",
+                "--", sys.executable, "-c", "pass",
+            ], check=False, capture_output=True, text=True, env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"})
+            self.assertEqual(capture.returncode, 0, capture.stderr)
+            verification = {
+                "canonical_digest": canonical,
+                "evidence": [{"digest": project_adapter.digest(verification_path), "path": verification_path.resolve().as_posix()}],
+                "feature_id": "FEAT-001",
+                "id": "ATT-10",
+                "identity": "verification-after-checkpoint",
+                "implementation_event_id": "ATT-9",
+                "outcome": "pass",
+                "sequence": 1,
+                "session_id": "SESSION-001",
+                "subject_id": "TASK-001-02",
+                "tool_version": workflowctl.load_json(verification_path)["environment"]["tool_version"],
+                "type": "verification",
+                "workflow_sequence": 9,
+            }
+            conformance = {
+                "canonical_digest": canonical,
+                "feature_id": "FEAT-001",
+                "id": "ATT-11",
+                "identity": "conformance-after-checkpoint",
+                "implementation_event_id": "ATT-9",
+                "outcome": "pass",
+                "sequence": 1,
+                "session_id": "SESSION-001",
+                "subject_id": "TASK-001-02",
+                "type": "conformance",
+                "verification_event_id": "ATT-10",
+                "workflow_sequence": 10,
+            }
+            advanced["events"].extend([verification, conformance])
+            envelope_path.write_text(json.dumps(advanced, sort_keys=True) + "\n", encoding="utf-8")
+            report = project_adapter.session_evidence_status_v2(root, envelope_path)
+            self.assertEqual(report["implementation_completed_tasks_in_current_session"], ["TASK-001-02"])
+            self.assertEqual(report["session_completed_features"], [])
 
     def test_checkpoint_verification_requires_checkpoint_revision(self) -> None:
         self.assertIn("checkpoint-verification", project_adapter.SESSION_EVIDENCE_V2_EVENT_TYPES)
@@ -1350,11 +1866,63 @@ class WorkflowPrototypeTest(unittest.TestCase):
         self.assertIn("checkpoint_verification_event_id", project_adapter.SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS)
         self.assertIn("observed_revision", project_adapter.SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS)
 
+    def test_session_v2_frozen_attempt_rejects_revision_blob_and_dirty_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            tracked = root / "implementation.txt"
+            tracked.write_text("implementation\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "checkpoint"], cwd=root, check=True)
+            checkpoint = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+            tracked.write_text("implementation v2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "implementation"], cwd=root, check=True)
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+            event = {
+                "base_revision": checkpoint,
+                "head_revision": head,
+                "current_revision": head,
+                "changed_paths": ["implementation.txt"],
+                "head_blob_digests": {"implementation.txt": project_adapter.digest(tracked)},
+                "current_blob_digests": {"implementation.txt": project_adapter.digest(tracked)},
+            }
+            project_adapter._validate_session_v2_implementation(root, event, latest_for_task=True, head_required=True, expected_base=checkpoint)
+            pair = ("TASK-001-01", {"id": "CHECKPOINT-VERIFY", "observed_revision": checkpoint}, {"id": "CHECKPOINT-CONFORMANCE", "subject_id": "TASK-001-01", "checkpoint_verification_event_id": "CHECKPOINT-VERIFY", "workflow_sequence": 0})
+            project_adapter.validate_host_frozen_attempt(root, {}, checkpoint, [pair], {"workflow_sequence": 1}, {**event, "workflow_sequence": 2})
+            missing_host_blobs = dict(event)
+            missing_host_blobs.pop("head_blob_digests")
+            missing_host_blobs.pop("current_blob_digests")
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.validate_host_frozen_attempt(root, {}, checkpoint, [pair], {"workflow_sequence": 1}, {**missing_host_blobs, "workflow_sequence": 2})
+            for mutation in ("base", "head", "blob"):
+                broken = dict(event)
+                if mutation == "base":
+                    broken["base_revision"] = "0" * 40
+                elif mutation == "head":
+                    broken["head_revision"] = checkpoint
+                    broken["current_revision"] = checkpoint
+                else:
+                    broken["head_blob_digests"] = {"implementation.txt": "sha256:" + "0" * 64}
+                with self.subTest(mutation=mutation), self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                    project_adapter._validate_session_v2_implementation(root, broken, latest_for_task=True, head_required=True, expected_base=checkpoint)
+            (root / "dirty.txt").write_text("dirty\n", encoding="utf-8")
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter._validate_session_v2_implementation(root, event, latest_for_task=True, head_required=True, expected_base=checkpoint)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.validate_host_frozen_attempt(root, {}, checkpoint, [pair], {"workflow_sequence": 1}, {**event, "workflow_sequence": 2})
+
     def test_host_ledger_accepts_checkpoint_events_and_separate_receipts(self) -> None:
         temporary, root = self.fixture_copy("healthy")
         self.addCleanup(temporary.cleanup)
         ledger_path, ledger = self.ledger_copy(root)
         events = ledger["events"]
+        implementation = next(event for event in events if event["type"] == "implementation")
+        implementation["head_blob_digests"] = {path: "sha256:" + "0" * 64 for path in implementation["changed_paths"]}
+        implementation["current_blob_digests"] = dict(implementation["head_blob_digests"])
         approval = next(event for event in events if event["type"] == "human-approval")
         verification = {
             "assertion": "checkpoint observed",
@@ -1790,6 +2358,84 @@ class WorkflowPrototypeTest(unittest.TestCase):
             report = project_adapter.status(root, ledger_path)
             self.assertEqual(report["state"]["implementation_ready_features"], [])
             self.assertNotEqual(report["state"]["features"]["FEAT-002"]["current_gate"], "implementation_completed")
+
+    def test_production_receipt_lifecycle_artifacts_block_normal_completion(self) -> None:
+        mutations = (
+            "staging-json",
+            "staging-lock",
+            "unreferenced-final",
+            "unknown-lock",
+            "lock-nonempty",
+            "lock-mode",
+            "lock-symlink",
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                temporary, root, ledger_path, _head, _checkpoint, _paths = self.production_dependent_attempt_fixture()
+                event = next(
+                    item
+                    for item in workflowctl.load_json(ledger_path)["events"]
+                    if item["id"] == "EV-VERIFY-B"
+                )
+                final = project_adapter.receipt_path(root, event)
+                staging = project_adapter.receipt_path(root, event, staging=True)
+                lock = final.with_suffix(final.suffix + ".lock")
+                target = None
+                try:
+                    if mutation == "staging-json":
+                        staging.parent.mkdir(parents=True, exist_ok=True)
+                        staging.write_bytes(b"arbitrary staging bytes\n")
+                    elif mutation == "staging-lock":
+                        staging_lock = staging.with_suffix(staging.suffix + ".lock")
+                        staging_lock.parent.mkdir(parents=True, exist_ok=True)
+                        staging_lock.write_bytes(b"")
+                    elif mutation == "unreferenced-final":
+                        target = final.with_name("unreferenced.json")
+                        target.write_bytes(final.read_bytes())
+                    elif mutation == "unknown-lock":
+                        target = final.with_name("unreferenced.json.lock")
+                        target.write_bytes(b"")
+                    elif mutation == "lock-nonempty":
+                        lock.write_bytes(b"unexpected lock content\n")
+                    elif mutation == "lock-mode":
+                        lock.chmod(0o600)
+                    else:
+                        target = lock.with_name("final-lock-target")
+                        target.write_bytes(b"")
+                        lock.unlink()
+                        lock.symlink_to(target)
+
+                    report = project_adapter.status(root, ledger_path)
+                    self.assertIn(
+                        "WF-PROJECT-RECEIPT-LIFECYCLE-BLOCKED",
+                        {item["code"] for item in report["findings"]},
+                    )
+                    self.assertEqual(
+                        project_adapter.main([
+                            "check",
+                            str(root),
+                            "--event-ledger",
+                            str(ledger_path),
+                            "--gate",
+                            "implementation-completion",
+                            "--subject-id",
+                            "TASK-002-04",
+                        ]),
+                        1,
+                    )
+                finally:
+                    if staging.exists() and staging.is_file():
+                        staging.unlink()
+                    staging_lock = staging.with_suffix(staging.suffix + ".lock")
+                    if staging_lock.exists() or staging_lock.is_symlink():
+                        staging_lock.unlink()
+                    if lock.is_symlink():
+                        lock.unlink()
+                        lock.write_bytes(b"")
+                    lock.chmod(0o644)
+                    if target is not None and (target.exists() or target.is_symlink()):
+                        target.unlink()
+                    temporary.cleanup()
 
     def test_project_status_isolates_malformed_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

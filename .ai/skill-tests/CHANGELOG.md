@@ -2,6 +2,11 @@
 
 ## 2026-08-29
 
+- `implementation-orchestrator`、`implementation-assurance-review`、`impl-project-verification`: checkpoint attestationをphase-sensitiveに整理した。HEAD一致時だけpairを依存解放・新規preflightへ再利用し、HEAD advance後のstale pair横展開を禁止する一方、pair closure→preflight→implementationの順で既開始のattemptはcheckpoint base、HEAD/ancestry、changed paths/blob/clean、retry/currentness/identityを再検証してfrozen basisで継続する回帰シナリオを追加した。
+- host ledgerのcheckpoint frozen basisを使うimplementationだけにchanged pathsと完全一致するblob digest mapを必須化し、通常・historical implementationへ遡及せず、HEAD advance後もcheckpoint検証をskipせず、既開始attemptだけをfrozen basisで継続する契約と回帰検査を同期した。
+
+## 2026-08-29
+
 - `implementation-orchestrator` / `implementation-assurance-review`: checkpoint依存attestationのverificationとconformanceを通常の実装completionへ混ぜず、依存解放専用の`dependency_attested_tasks_in_current_session`として扱う契約を追加した。Root Causeはcheckpointの成立検証、独立した適合監査、依存解放、completion・Feature間依存の境界が明文化されておらず、片側欠落や過去証跡の再利用を誤って成功扱いし得たこと。checkpoint、approval、canonical、handoff、session、repository、raw、identity、order、retryをfail-closedに検査し、新profile `checkpoint-conformance`、正常・片側欠落・順序・identity・retry・stale/raw・誤completion・external dependencyの回帰シナリオを追加した。既存host ledgerとsession evidence v1/v2互換は維持する。
 
 ## 2026-08-28

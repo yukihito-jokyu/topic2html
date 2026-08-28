@@ -22,6 +22,10 @@ checkpoint依存attestationを検証する場合は、`checkpoint-verification`�
 
 検証結果から導出できる依存解放の投影名は`dependency_attested_tasks_in_current_session`に限定する。これは同一session内の依存Task開始判断にだけ使い、通常のTask/Feature completion、`implementation-completion`、host ledger completion、`external_dependencies`へ昇格させない。片側欠落、順序・identity違反、staleなapproval/checkpoint/canonical/handoff/session/repository、改変・symlink・owner/mode不正のraw evidence、過去implementationの帰属はすべてfail-closed failure injectionへ含め、旧verification/conformanceを再利用しない。
 
+phase-sensitive回帰ではHEAD==checkpointのpair解放と、HEAD advance後の新規preflight拒否を分けて検証する。pair closure < preflight < implementationの開始済みattemptだけは、base checkpoint、checkpoint ancestor、latest head/current==repo HEAD、changed paths/blob/clean、retry/currentness/identityを確認したうえでfrozen basisによる通常verification/conformanceを許可する。stale pairを複数Taskへ横展開せず、host ledgerでもこの開始条件を共有する。
+host ledgerのcheckpoint frozen basisを使うimplementationだけに、changed pathsと完全一致する`head_blob_digests`/`current_blob_digests`を必須入力としてGit blobとclean statusを検証する。通常・historical implementationへ遡及せず、HEAD advance後もcheckpoint検証自体はskipせず、pairを新規preflightへ再利用しないことを確認する。
+clean statusの除外は正規current receiptと検証済みlock/stagingに限定し、未知untracked、製品/契約変更、repo内raw、未参照・改変sealed receipt、任意`.ai`をfailure injectionへ含める。
+
 ## Escalation and completion
 
 testがcontractの欠落・矛盾を示す場合は期待値を実装都合で変えずOwnerへ戻す。verification eventをcurrent implementation eventへ結び、conformance reviewerが同じraw evidenceを再検証できるまで完了にしない。
