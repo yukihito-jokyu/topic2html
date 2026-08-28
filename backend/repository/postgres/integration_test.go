@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yukihito-jokyu/topic2html/backend/domain/auth"
+	authusecase "github.com/yukihito-jokyu/topic2html/backend/usecase/auth"
 )
 
 var integrationDatabaseURL = flag.String("integration-database-url", "", "PostgreSQL URL for repository integration tests")
@@ -129,23 +130,28 @@ func TestAdminAuthSchemaIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	changeTime := now.Add(10 * time.Minute)
-	if updated, err := store.RunAuthorizedAdminStateChange(ctx, session.ReferenceHash, session.AuthorizedEmail, session.CSRFTokenHash, changeTime, func(operationContext context.Context) error {
-		transaction, ok := transactionFromContext(operationContext)
-		if !ok {
-			return errors.New("state change transaction is unavailable")
+	if result, err := store.RunAuthorizedAdminStateChange(ctx, session.ReferenceHash, session.AuthorizedEmail, session.CSRFTokenHash, changeTime, func(operationContext context.Context, persistence authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+		if persistence == nil {
+			return authusecase.AdminStateChangeResult{}, errors.New("state change persistence is unavailable")
 		}
-		_, err := transaction.Exec(operationContext, `INSERT INTO admin_state_change_probe (label) VALUES ($1)`, "success")
+		if _, err := persistence.Exec(operationContext, `INSERT INTO admin_state_change_probe (label) VALUES ($1)`, "success"); err != nil {
+			return authusecase.AdminStateChangeResult{}, err
+		}
 
-		return err
-	}); err != nil || !updated {
-		t.Fatalf("admin state change: updated=%t err=%v", updated, err)
+		return authusecase.AdminStateChangeResult{
+			Kind: authusecase.BusinessSuccess,
+		}, nil
+	}); err != nil || result.Kind != authusecase.BusinessSuccess {
+		t.Fatalf("admin state change: result=%+v err=%v", result, err)
 	}
 	assertProbeCount(t, ctx, pool, "success", 1)
 	assertSessionIdleDeadline(t, ctx, pool, session.ReferenceHash, changeTime, changeTime.Add(auth.SessionIdleLifetime))
-	if updated, err := store.RunAuthorizedAdminStateChange(ctx, session.ReferenceHash, session.AuthorizedEmail, integrationHash(4, 8), changeTime.Add(time.Minute), func(operationContext context.Context) error {
-		return errors.New("must not run")
-	}); err != nil || updated {
-		t.Fatalf("csrf mismatch state change: updated=%t err=%v", updated, err)
+	if result, err := store.RunAuthorizedAdminStateChange(ctx, session.ReferenceHash, session.AuthorizedEmail, integrationHash(4, 8), changeTime.Add(time.Minute), func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+		return authusecase.AdminStateChangeResult{
+			Kind: authusecase.BusinessSuccess,
+		}, nil
+	}); err != nil || result.Kind != 0 {
+		t.Fatalf("csrf mismatch state change: result=%+v err=%v", result, err)
 	}
 	assertProbeCount(t, ctx, pool, "csrf-mismatch", 0)
 	assertSessionIdleDeadline(t, ctx, pool, session.ReferenceHash, changeTime, changeTime.Add(auth.SessionIdleLifetime))
@@ -153,18 +159,18 @@ func TestAdminAuthSchemaIntegration(t *testing.T) {
 	if err := store.CreateAdminSession(ctx, failedSession); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := store.RunAuthorizedAdminStateChange(ctx, failedSession.ReferenceHash, failedSession.AuthorizedEmail, failedSession.CSRFTokenHash, changeTime, func(operationContext context.Context) error {
-		transaction, ok := transactionFromContext(operationContext)
-		if !ok {
-			return errors.New("state change transaction is unavailable")
-		}
-		if _, err := transaction.Exec(operationContext, `INSERT INTO admin_state_change_probe (label) VALUES ($1)`, "failure"); err != nil {
-			return err
+	if result, err := store.RunAuthorizedAdminStateChange(ctx, failedSession.ReferenceHash, failedSession.AuthorizedEmail, failedSession.CSRFTokenHash, changeTime, func(operationContext context.Context, persistence authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+		if _, err := persistence.Exec(operationContext, `INSERT INTO admin_state_change_probe (label) VALUES ($1)`, "failure"); err != nil {
+			return authusecase.AdminStateChangeResult{}, err
 		}
 
-		return errors.New("business update failed")
-	}); err == nil || updated {
-		t.Fatalf("failed admin state change: updated=%t err=%v", updated, err)
+		return authusecase.AdminStateChangeResult{
+			Kind:   authusecase.BusinessUnavailable,
+			Status: 503,
+			Code:   "generation_unavailable",
+		}, nil
+	}); err != nil || result.Kind != authusecase.BusinessUnavailable {
+		t.Fatalf("failed admin state change: result=%+v err=%v", result, err)
 	}
 	assertProbeCount(t, ctx, pool, "failure", 0)
 	assertSessionIdleDeadline(t, ctx, pool, failedSession.ReferenceHash, failedSession.LastMutationAt, failedSession.IdleExpiresAt)
@@ -290,6 +296,145 @@ func TestAdminSessionCSRFCiphertextMigrationRollbackIntegration(t *testing.T) {
 		})
 	}
 }
+
+// TestAuthorizedMutationFailureMatrixIntegrationは、認可transactionに束縛された
+// 業務処理がidle更新と一緒にcommitまたはrollbackされることを実PostgreSQLで確認します。
+// 業務処理のraw error/panicおよびcommit failureは、認証基盤障害へ収束する境界も含めて
+// business rejection/unavailableと同じく、業務行とidle更新を残してはなりません。
+func TestAuthorizedMutationFailureMatrixIntegration(t *testing.T) {
+	if *integrationDatabaseURL == "" {
+		t.Skip("integration-database-url is not configured")
+	}
+	ctx := context.Background()
+	pool := newIntegrationPool(t, ctx)
+	if err := ApplyMigrations(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `CREATE TABLE admin_state_change_matrix (label TEXT PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	testCases := []struct {
+		name      string
+		label     string
+		operation func(context.Context, authusecase.AdminStateChangePersistence, string) (authusecase.AdminStateChangeResult, error)
+		cancelCtx bool
+		wantError bool
+	}{
+		{
+			name:  "business rejection preserves stable status and code",
+			label: "rejection",
+			operation: func(ctx context.Context, persistence authusecase.AdminStateChangePersistence, label string) (authusecase.AdminStateChangeResult, error) {
+				if _, err := persistence.Exec(ctx, `INSERT INTO admin_state_change_matrix (label) VALUES ($1)`, label); err != nil {
+					return authusecase.AdminStateChangeResult{}, err
+				}
+
+				return authusecase.AdminStateChangeResult{
+					Kind:   authusecase.BusinessRejection,
+					Status: 409,
+					Code:   "generation_already_running",
+				}, nil
+			},
+		},
+		{
+			name:  "business unavailable preserves stable status and code",
+			label: "unavailable",
+			operation: func(ctx context.Context, persistence authusecase.AdminStateChangePersistence, label string) (authusecase.AdminStateChangeResult, error) {
+				if _, err := persistence.Exec(ctx, `INSERT INTO admin_state_change_matrix (label) VALUES ($1)`, label); err != nil {
+					return authusecase.AdminStateChangeResult{}, err
+				}
+
+				return authusecase.AdminStateChangeResult{
+					Kind:   authusecase.BusinessUnavailable,
+					Status: 503,
+					Code:   "generation_unavailable",
+				}, nil
+			},
+		},
+		{
+			name:  "raw business error rolls back",
+			label: "raw-error",
+			operation: func(ctx context.Context, persistence authusecase.AdminStateChangePersistence, label string) (authusecase.AdminStateChangeResult, error) {
+				if _, err := persistence.Exec(ctx, `INSERT INTO admin_state_change_matrix (label) VALUES ($1)`, label); err != nil {
+					return authusecase.AdminStateChangeResult{}, err
+				}
+
+				return authusecase.AdminStateChangeResult{}, errors.New("raw business failure")
+			},
+			wantError: true,
+		},
+		{
+			name:  "panic business error rolls back",
+			label: "panic",
+			operation: func(ctx context.Context, persistence authusecase.AdminStateChangePersistence, label string) (authusecase.AdminStateChangeResult, error) {
+				if _, err := persistence.Exec(ctx, `INSERT INTO admin_state_change_matrix (label) VALUES ($1)`, label); err != nil {
+					return authusecase.AdminStateChangeResult{}, err
+				}
+				panic("raw panic")
+			},
+			wantError: true,
+		},
+		{
+			name:  "commit failure rolls back",
+			label: "commit-failure",
+			operation: func(ctx context.Context, persistence authusecase.AdminStateChangePersistence, label string) (authusecase.AdminStateChangeResult, error) {
+				if _, err := persistence.Exec(ctx, `INSERT INTO admin_state_change_matrix (label) VALUES ($1)`, label); err != nil {
+					return authusecase.AdminStateChangeResult{}, err
+				}
+				if cancel, ok := ctx.Value(commitFailureCancelKey{}).(context.CancelFunc); ok {
+					cancel()
+				}
+
+				return authusecase.AdminStateChangeResult{
+					Kind: authusecase.BusinessSuccess,
+				}, nil
+			},
+			cancelCtx: true,
+			wantError: true,
+		},
+	}
+
+	for index, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			session := integrationSession(now, 200+index)
+			if err := store.CreateAdminSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			before := session
+			opCtx := ctx
+			var cancel context.CancelFunc
+			if testCase.cancelCtx {
+				opCtx, cancel = context.WithCancel(ctx)
+				opCtx = context.WithValue(opCtx, commitFailureCancelKey{}, cancel)
+				defer cancel()
+			}
+			result, err := store.RunAuthorizedAdminStateChange(opCtx, session.ReferenceHash, session.AuthorizedEmail, session.CSRFTokenHash, now.Add(time.Minute), func(operationContext context.Context, persistence authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+				return testCase.operation(operationContext, persistence, testCase.label)
+			})
+			if (err != nil) != testCase.wantError {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if !testCase.wantError && testCase.label == "rejection" && (result.Status != 409 || result.Code != "generation_already_running") {
+				t.Fatalf("rejection result=%+v", result)
+			}
+			if !testCase.wantError && testCase.label == "unavailable" && (result.Status != 503 || result.Code != "generation_unavailable") {
+				t.Fatalf("unavailable result=%+v", result)
+			}
+			var count int
+			if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM admin_state_change_matrix WHERE label = $1`, testCase.label).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("business row survived rollback: count=%d", count)
+			}
+			assertSessionIdleDeadline(t, ctx, pool, before.ReferenceHash, before.LastMutationAt, before.IdleExpiresAt)
+		})
+	}
+}
+
+type commitFailureCancelKey struct{}
 
 func newIntegrationPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()

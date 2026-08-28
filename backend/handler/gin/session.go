@@ -71,6 +71,49 @@ func (h *SessionHandler) Logout(c *gin.Context) {
 	})
 }
 
+// AuthorizeMutationは後続Featureの状態変更を共通guardへ接続します。
+// 認可または業務結果が失敗した場合はHTTP応答を書き、成功時だけtrueを返します。
+// 成功時のstatus/bodyは各Featureの契約が所有するため、この境界では書きません。
+func (h *SessionHandler) AuthorizeMutation(c *gin.Context, operation usecaseauth.AdminStateChangeOperation) bool {
+	decision, result, err := h.service.RunAuthorizedAdminStateChange(c.Request.Context(), usecaseauth.SessionInput{
+		SessionReference: sessionCookie(c.Request),
+		Origins:          c.Request.Header.Values("Origin"),
+		CSRFToken:        c.Request.Header.Get("X-CSRF-Token"),
+	}, operation)
+	if err != nil {
+		h.authenticationUnavailable(c)
+
+		return false
+	}
+	switch decision {
+	case usecaseauth.GuardForbidden:
+		c.JSON(http.StatusForbidden, errorResponse("forbidden"))
+
+		return false
+	case usecaseauth.GuardUnauthenticated:
+		deleteCookie(c, adminSessionCookie)
+		c.JSON(http.StatusUnauthorized, errorResponse("unauthenticated"))
+
+		return false
+	case usecaseauth.GuardAllowed:
+		if err := result.Validate(); err != nil {
+			h.authenticationUnavailable(c)
+
+			return false
+		}
+		if result.Kind == usecaseauth.BusinessSuccess {
+			return true
+		}
+		c.JSON(result.Status, errorResponse(result.Code))
+
+		return false
+	default:
+		h.authenticationUnavailable(c)
+
+		return false
+	}
+}
+
 func (h *SessionHandler) authenticationUnavailable(c *gin.Context) {
 	h.logger.Error(c.Request.Context(), "admin.session.unavailable", apperr.New(apperr.CodeUnavailable))
 	c.JSON(http.StatusServiceUnavailable, errorResponse("authentication_unavailable"))

@@ -18,6 +18,13 @@ type sessionTestStore struct {
 	revokeErr     error
 	runAuthorized bool
 	runErr        error
+	persistence   AdminStateChangePersistence
+}
+
+type sessionTestPersistence struct{}
+
+func (sessionTestPersistence) Exec(context.Context, string, ...any) (int64, error) {
+	return 1, nil
 }
 
 func (*sessionTestStore) ReplaceOAuthTransaction(context.Context, domainauth.Hash, domainauth.OAuthTransaction) error {
@@ -35,18 +42,23 @@ func (s *sessionTestStore) FindAdminSession(context.Context, domainauth.Hash) (d
 func (s *sessionTestStore) RevokeAdminSession(context.Context, domainauth.Hash, domainauth.Time) (bool, error) {
 	return s.revoked, s.revokeErr
 }
-func (s *sessionTestStore) RunAuthorizedAdminStateChange(ctx context.Context, _ domainauth.Hash, _ string, _ domainauth.Hash, _ domainauth.Time, operation AdminStateChangeOperation) (bool, error) {
+func (s *sessionTestStore) RunAuthorizedAdminStateChange(ctx context.Context, _ domainauth.Hash, _ string, _ domainauth.Hash, _ domainauth.Time, operation AdminStateChangeOperation) (AdminStateChangeResult, error) {
 	if s.runErr != nil {
-		return false, s.runErr
+		return AdminStateChangeResult{}, s.runErr
 	}
 	if !s.runAuthorized {
-		return false, nil
+		return AdminStateChangeResult{}, nil
 	}
-	if err := operation(ctx); err != nil {
-		return false, err
+	persistence := s.persistence
+	if persistence == nil {
+		persistence = sessionTestPersistence{}
+	}
+	result, err := operation(ctx, persistence)
+	if err != nil {
+		return AdminStateChangeResult{}, err
 	}
 
-	return true, nil
+	return result, nil
 }
 func (*sessionTestStore) DeleteExpiredProtectedRecords(context.Context, domainauth.Time) error {
 	return nil
@@ -225,30 +237,50 @@ func TestRunAuthorizedAdminStateChange(t *testing.T) {
 			configure: func(store *sessionTestStore) {
 				store.runAuthorized = true
 			},
-			operation: func(context.Context) error { return nil },
-			want:      GuardAllowed,
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{
+					Kind: BusinessSuccess,
+				}, nil
+			},
+			want: GuardAllowed,
 		},
 		{
-			name:      "authorization changed",
-			operation: func(context.Context) error { return nil },
-			want:      GuardUnauthenticated,
+			name: "authorization changed",
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{
+					Kind: BusinessSuccess,
+				}, nil
+			},
+			want: GuardUnauthenticated,
 		},
 		{
-			name:      "origin rejected",
-			operation: func(context.Context) error { return nil },
-			want:      GuardForbidden,
+			name: "origin rejected",
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{
+					Kind: BusinessSuccess,
+				}, nil
+			},
+			want: GuardForbidden,
 		},
 		{
-			name:      "csrf changed",
-			operation: func(context.Context) error { return nil },
-			want:      GuardForbidden,
+			name: "csrf changed",
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{
+					Kind: BusinessSuccess,
+				}, nil
+			},
+			want: GuardForbidden,
 		},
 		{
 			name: "store failure",
 			configure: func(store *sessionTestStore) {
 				store.runErr = errors.New("database")
 			},
-			operation: func(context.Context) error { return nil },
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{
+					Kind: BusinessSuccess,
+				}, nil
+			},
 			want:      GuardUnauthenticated,
 			wantError: true,
 		},
@@ -257,7 +289,11 @@ func TestRunAuthorizedAdminStateChange(t *testing.T) {
 			configure: func(store *sessionTestStore) {
 				store.findErr = errors.New("database")
 			},
-			operation: func(context.Context) error { return nil },
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{
+					Kind: BusinessSuccess,
+				}, nil
+			},
 			want:      GuardUnauthenticated,
 			wantError: true,
 		},
@@ -266,7 +302,9 @@ func TestRunAuthorizedAdminStateChange(t *testing.T) {
 			configure: func(store *sessionTestStore) {
 				store.runAuthorized = true
 			},
-			operation: func(context.Context) error { return errors.New("business") },
+			operation: func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+				return AdminStateChangeResult{}, errors.New("business")
+			},
 			want:      GuardUnauthenticated,
 			wantError: true,
 		},
@@ -287,13 +325,173 @@ func TestRunAuthorizedAdminStateChange(t *testing.T) {
 			if tt.name == "origin rejected" {
 				origin = "https://evil.example.test"
 			}
-			decision, err := service.RunAuthorizedAdminStateChange(context.Background(), SessionInput{
+			decision, _, err := service.RunAuthorizedAdminStateChange(context.Background(), SessionInput{
 				SessionReference: "session",
 				Origins:          []string{origin},
 				CSRFToken:        csrfToken,
 			}, tt.operation)
 			if decision != tt.want || (err != nil) != tt.wantError {
 				t.Fatalf("decision=%v err=%v", decision, err)
+			}
+		})
+	}
+}
+
+func TestRunAuthorizedAdminStateChangePreservesBusinessResult(t *testing.T) {
+	store := &sessionTestStore{
+		runAuthorized: true,
+	}
+	security := &oauthTestSecurity{}
+	service, now := newSessionService(store, security)
+	store.session, store.found = validSessionForTest(now, security), true
+	decision, result, err := service.RunAuthorizedAdminStateChange(context.Background(), SessionInput{
+		SessionReference: "session",
+		Origins:          []string{"https://admin.example.test"},
+		CSRFToken:        "csrf",
+	}, func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+		return AdminStateChangeResult{
+			Kind:   BusinessUnavailable,
+			Status: 503,
+			Code:   "generation_unavailable",
+		}, nil
+	})
+	if decision != GuardAllowed || err != nil || result.Kind != BusinessUnavailable || result.Status != 503 || result.Code != "generation_unavailable" {
+		t.Fatalf("decision=%v result=%+v err=%v", decision, result, err)
+	}
+}
+
+func TestRunAuthorizedAdminStateChangePreservesBusinessRejection(t *testing.T) {
+	store := &sessionTestStore{
+		runAuthorized: true,
+	}
+	security := &oauthTestSecurity{}
+	service, now := newSessionService(store, security)
+	store.session, store.found = validSessionForTest(now, security), true
+	decision, result, err := service.RunAuthorizedAdminStateChange(context.Background(), SessionInput{
+		SessionReference: "session",
+		Origins:          []string{"https://admin.example.test"},
+		CSRFToken:        "csrf",
+	}, func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+		return AdminStateChangeResult{
+			Kind:   BusinessRejection,
+			Status: 409,
+			Code:   "generation_already_running",
+		}, nil
+	})
+	if decision != GuardAllowed || err != nil || result.Kind != BusinessRejection || result.Status != 409 || result.Code != "generation_already_running" {
+		t.Fatalf("decision=%v result=%+v err=%v", decision, result, err)
+	}
+}
+
+func TestRunAuthorizedAdminStateChangePassesTransactionBoundPersistence(t *testing.T) {
+	store := &sessionTestStore{
+		runAuthorized: true,
+	}
+	security := &oauthTestSecurity{}
+	service, now := newSessionService(store, security)
+	store.session, store.found = validSessionForTest(now, security), true
+	called := false
+	decision, result, err := service.RunAuthorizedAdminStateChange(context.Background(), SessionInput{
+		SessionReference: "session",
+		Origins:          []string{"https://admin.example.test"},
+		CSRFToken:        "csrf",
+	}, func(_ context.Context, persistence AdminStateChangePersistence) (AdminStateChangeResult, error) {
+		if persistence == nil {
+			return AdminStateChangeResult{}, errors.New("transaction persistence was not provided")
+		}
+		called = true
+		if _, err := persistence.Exec(context.Background(), "UPDATE fixture"); err != nil {
+			return AdminStateChangeResult{}, err
+		}
+
+		return AdminStateChangeResult{
+			Kind: BusinessSuccess,
+		}, nil
+	})
+	if decision != GuardAllowed || result.Kind != BusinessSuccess || err != nil || !called {
+		t.Fatalf("decision=%v result=%+v err=%v called=%t", decision, result, err, called)
+	}
+}
+
+func TestRunAuthorizedAdminStateChangeRejectsMalformedBusinessResult(t *testing.T) {
+	store := &sessionTestStore{
+		runAuthorized: true,
+	}
+	security := &oauthTestSecurity{}
+	service, now := newSessionService(store, security)
+	store.session, store.found = validSessionForTest(now, security), true
+	decision, result, err := service.RunAuthorizedAdminStateChange(context.Background(), SessionInput{
+		SessionReference: "session",
+		Origins:          []string{"https://admin.example.test"},
+		CSRFToken:        "csrf",
+	}, func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error) {
+		return AdminStateChangeResult{
+			Kind:   BusinessUnavailable,
+			Status: 503,
+			Code:   "unregistered_feature_error",
+		}, nil
+	})
+	if decision != GuardUnauthenticated || result.Kind != 0 || apperr.CodeOf(err) != apperr.CodeUnavailable {
+		t.Fatalf("decision=%v result=%+v err=%v", decision, result, err)
+	}
+}
+
+func TestAdminStateChangeResultValidation(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		result AdminStateChangeResult
+		valid  bool
+	}{
+		{
+			name: "rejection with allowlisted code",
+			result: AdminStateChangeResult{
+				Kind:   BusinessRejection,
+				Status: 409,
+				Code:   "generation_already_running",
+			},
+			valid: true,
+		},
+		{
+			name: "success with public fields",
+			result: AdminStateChangeResult{
+				Kind:   BusinessSuccess,
+				Status: 200,
+			},
+		},
+		{
+			name: "unknown kind",
+			result: AdminStateChangeResult{
+				Kind: 99,
+			},
+		},
+		{
+			name: "rejection unknown status",
+			result: AdminStateChangeResult{
+				Kind:   BusinessRejection,
+				Status: 500,
+				Code:   "not_found",
+			},
+		},
+		{
+			name: "rejection unknown code",
+			result: AdminStateChangeResult{
+				Kind:   BusinessRejection,
+				Status: 404,
+				Code:   "private_detail",
+			},
+		},
+		{
+			name: "unavailable unknown status",
+			result: AdminStateChangeResult{
+				Kind:   BusinessUnavailable,
+				Status: 500,
+				Code:   "generation_unavailable",
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if err := testCase.result.Validate(); (err == nil) != testCase.valid {
+				t.Fatalf("result=%+v error=%v", testCase.result, err)
 			}
 		})
 	}

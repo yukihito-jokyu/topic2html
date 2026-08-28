@@ -33,8 +33,6 @@ type rows interface {
 }
 type pgconnTag interface{ RowsAffected() int64 }
 
-type transactionContextKey struct{}
-
 type pgxTransaction interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
@@ -91,6 +89,19 @@ func (t pgxTx) QueryRow(ctx context.Context, sql string, args ...any) row {
 }
 func (t pgxTx) Commit(ctx context.Context) error   { return t.tx.Commit(ctx) }
 func (t pgxTx) Rollback(ctx context.Context) error { return t.tx.Rollback(ctx) }
+
+type transactionPersistence struct {
+	transaction tx
+}
+
+func (p transactionPersistence) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := p.transaction.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, err
+	}
+
+	return tag.RowsAffected(), nil
+}
 
 // ReplaceOAuthTransactionは旧cookie参照を無効化し、新規transactionを一つのtransactionで保存します。
 func (s *Store) ReplaceOAuthTransaction(ctx context.Context, previousReferenceHash auth.Hash, record auth.OAuthTransaction) error {
@@ -179,37 +190,50 @@ func (s *Store) RevokeAdminSession(ctx context.Context, referenceHash auth.Hash,
 	return s.updateSession(ctx, `UPDATE admin_sessions SET revoked_at = $1 WHERE reference_hash = $2 AND revoked_at IS NULL AND absolute_expires_at > $1 AND idle_expires_at > $1`, now, referenceHash)
 }
 
-// RunAuthorizedAdminStateChangeは認可済みemailとCSRF hashを条件に業務更新を実行します。
-func (s *Store) RunAuthorizedAdminStateChange(ctx context.Context, referenceHash auth.Hash, allowedEmail string, csrfTokenHash auth.Hash, now auth.Time, operation authusecase.AdminStateChangeOperation) (bool, error) {
+// RunAuthorizedAdminStateChangeはidle更新と業務更新を一つのtransactionで実行します。
+func (s *Store) RunAuthorizedAdminStateChange(ctx context.Context, referenceHash auth.Hash, allowedEmail string, csrfTokenHash auth.Hash, now auth.Time, operation authusecase.AdminStateChangeOperation) (authusecase.AdminStateChangeResult, error) {
 	if operation == nil {
-		return false, errors.New("admin state change operation is required")
+		return authusecase.AdminStateChangeResult{}, errors.New("admin state change operation is required")
 	}
 	transaction, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, err
+		return authusecase.AdminStateChangeResult{}, err
 	}
 	defer func() { _ = transaction.Rollback(ctx) }()
 	tag, err := transaction.Exec(ctx, `UPDATE admin_sessions SET last_mutation_at = $1, idle_expires_at = LEAST($1 + INTERVAL '30 minutes', absolute_expires_at) WHERE reference_hash = $2 AND authorized_email = $3 AND csrf_token_hash = $4 AND csrf_token_ciphertext IS NOT NULL AND revoked_at IS NULL AND absolute_expires_at > $1 AND idle_expires_at > $1`, now, referenceHash, allowedEmail, csrfTokenHash)
 	if err != nil {
-		return false, err
+		return authusecase.AdminStateChangeResult{}, err
 	}
 	if tag.RowsAffected() != 1 {
-		return false, nil
+		return authusecase.AdminStateChangeResult{}, nil
 	}
-	if err := operation(context.WithValue(ctx, transactionContextKey{}, transaction)); err != nil {
-		return false, err
+	result, operationErr := runStateChangeOperation(ctx, operation, transactionPersistence{
+		transaction: transaction,
+	})
+	if operationErr != nil {
+		return authusecase.AdminStateChangeResult{}, operationErr
+	}
+	if err := result.Validate(); err != nil {
+		return authusecase.AdminStateChangeResult{}, err
+	}
+	if result.Kind != authusecase.BusinessSuccess {
+		return result, nil
 	}
 	if err := transaction.Commit(ctx); err != nil {
-		return false, err
+		return authusecase.AdminStateChangeResult{}, err
 	}
 
-	return true, nil
+	return result, nil
 }
 
-func transactionFromContext(ctx context.Context) (tx, bool) {
-	transaction, ok := ctx.Value(transactionContextKey{}).(tx)
+func runStateChangeOperation(ctx context.Context, operation authusecase.AdminStateChangeOperation, persistence authusecase.AdminStateChangePersistence) (result authusecase.AdminStateChangeResult, err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("admin state change operation panicked")
+		}
+	}()
 
-	return transaction, ok
+	return operation(ctx, persistence)
 }
 func (s *Store) updateSession(ctx context.Context, sql string, args ...any) (bool, error) {
 	transaction, err := s.pool.Begin(ctx)

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 
 	"github.com/yukihito-jokyu/topic2html/backend/domain/auth"
 )
@@ -91,6 +92,68 @@ const (
 	GuardForbidden
 )
 
+// AdminStateChangeResultKindは認可済み状態変更の業務結果分類です。
+type AdminStateChangeResultKind uint8
+
+const (
+	BusinessSuccess AdminStateChangeResultKind = iota + 1
+	BusinessRejection
+	BusinessUnavailable
+)
+
+// AdminStateChangeResultは後続Featureが返す安全な業務結果です。
+// StatusとCodeはHTTP adapterへ渡すためのallowlist済み公開値だけを持ちます。
+type AdminStateChangeResult struct {
+	Kind   AdminStateChangeResultKind
+	Status int
+	Code   string
+}
+
+// Validateは業務結果が共通guardのallowlistに含まれるか検査します。
+func (result AdminStateChangeResult) Validate() error {
+	switch result.Kind {
+	case BusinessSuccess:
+		if result.Status == 0 && result.Code == "" {
+			return nil
+		}
+	case BusinessRejection:
+		if (result.Status == statusBadRequest || result.Status == statusNotFound || result.Status == statusConflict) && businessRejectionCodes[result.Code] {
+			return nil
+		}
+	case BusinessUnavailable:
+		if result.Status == statusServiceUnavailable && businessUnavailableCodes[result.Code] {
+			return nil
+		}
+	}
+
+	return errors.New("invalid admin state change result")
+}
+
+const (
+	statusBadRequest         = 400
+	statusNotFound           = 404
+	statusConflict           = 409
+	statusServiceUnavailable = 503
+)
+
+var businessRejectionCodes = map[string]bool{
+	"invalid_request":              true,
+	"idempotency_key_reused":       true,
+	"generation_already_running":   true,
+	"generation_recovery_required": true,
+	"not_found":                    true,
+}
+
+var businessUnavailableCodes = map[string]bool{
+	"generation_unavailable": true,
+}
+
+// AdminStateChangePersistenceは一つの認可transactionに束縛された永続化portです。
+// PostgreSQL transactionやdriver型をusecase/後続Featureへ漏らしません。
+type AdminStateChangePersistence interface {
+	Exec(context.Context, string, ...any) (int64, error)
+}
+
 // SessionInputはsession cookieとHTTP保護入力です。
 type SessionInput struct {
 	SessionReference string
@@ -103,7 +166,7 @@ type AdminSessionService interface {
 	Bootstrap(context.Context, string) (SessionBootstrapOutput, error)
 	AuthorizeRead(context.Context, string) (GuardDecision, error)
 	Logout(context.Context, SessionInput) (GuardDecision, error)
-	RunAuthorizedAdminStateChange(context.Context, SessionInput, AdminStateChangeOperation) (GuardDecision, error)
+	RunAuthorizedAdminStateChange(context.Context, SessionInput, AdminStateChangeOperation) (GuardDecision, AdminStateChangeResult, error)
 }
 
 // ProtectedRecordStoreは保護記録の永続化境界です。
@@ -113,9 +176,9 @@ type ProtectedRecordStore interface {
 	CreateAdminSession(context.Context, auth.AdminSession) error
 	FindAdminSession(context.Context, auth.Hash) (auth.AdminSession, bool, error)
 	RevokeAdminSession(context.Context, auth.Hash, auth.Time) (bool, error)
-	RunAuthorizedAdminStateChange(context.Context, auth.Hash, string, auth.Hash, auth.Time, AdminStateChangeOperation) (bool, error)
+	RunAuthorizedAdminStateChange(context.Context, auth.Hash, string, auth.Hash, auth.Time, AdminStateChangeOperation) (AdminStateChangeResult, error)
 	DeleteExpiredProtectedRecords(context.Context, auth.Time) error
 }
 
-// AdminStateChangeOperationは後続の永続化更新です。
-type AdminStateChangeOperation func(context.Context) error
+// AdminStateChangeOperationは同一transaction上で行う後続の永続化更新です。
+type AdminStateChangeOperation func(context.Context, AdminStateChangePersistence) (AdminStateChangeResult, error)

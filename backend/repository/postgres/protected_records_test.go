@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yukihito-jokyu/topic2html/backend/domain/auth"
+	authusecase "github.com/yukihito-jokyu/topic2html/backend/usecase/auth"
 )
 
 type fakeTag int64
@@ -31,12 +32,14 @@ func (fakePGXTx) Commit(context.Context) error                     { return nil 
 func (fakePGXTx) Rollback(context.Context) error                   { return nil }
 
 type fakeTx struct {
-	exec   []error
-	rows   []error
-	commit error
-	tag    pgconnTag
-	tags   []pgconnTag
-	calls  []string
+	exec      []error
+	rows      []error
+	commit    error
+	tag       pgconnTag
+	tags      []pgconnTag
+	calls     []string
+	commits   int
+	rollbacks int
 }
 
 func (t *fakeTx) Exec(_ context.Context, sql string, _ ...any) (pgconnTag, error) {
@@ -74,15 +77,30 @@ func (t *fakeTx) QueryRow(_ context.Context, sql string, _ ...any) row {
 
 	return fakeRow{e}
 }
-func (t *fakeTx) Commit(context.Context) error   { return t.commit }
-func (t *fakeTx) Rollback(context.Context) error { return nil }
+func (t *fakeTx) Commit(context.Context) error {
+	t.commits++
+
+	return t.commit
+}
+func (t *fakeTx) Rollback(context.Context) error {
+	t.rollbacks++
+
+	return nil
+}
 
 type fakePool struct {
 	transaction *fakeTx
 	err         error
+	beginCount  *int
 }
 
-func (p fakePool) Begin(context.Context) (tx, error) { return p.transaction, p.err }
+func (p fakePool) Begin(context.Context) (tx, error) {
+	if p.beginCount != nil {
+		*p.beginCount++
+	}
+
+	return p.transaction, p.err
+}
 func testStore(tx *fakeTx) *Store {
 	return &Store{
 		pool: fakePool{
@@ -236,22 +254,105 @@ func TestStoreReadsAndUpdates(t *testing.T) {
 			}
 		})
 	}
-	if updated, err := testStore(&fakeTx{}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(operationContext context.Context) error {
-		if _, ok := transactionFromContext(operationContext); !ok {
-			return errors.New("missing transaction")
+	if result, err := testStore(&fakeTx{}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(_ context.Context, persistence authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+		if persistence == nil {
+			return authusecase.AdminStateChangeResult{}, errors.New("missing transaction")
 		}
 
-		return nil
-	}); err != nil || !updated {
-		t.Fatalf("authorized update: %v %t", err, updated)
+		return authusecase.AdminStateChangeResult{
+			Kind: authusecase.BusinessSuccess,
+		}, nil
+	}); err != nil || result.Kind != authusecase.BusinessSuccess {
+		t.Fatalf("authorized update: %v %+v", err, result)
 	}
 	if _, err := testStore(&fakeTx{}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, nil); err == nil {
 		t.Fatal("nil authorized admin state change operation succeeded")
 	}
-	if updated, err := testStore(&fakeTx{
+	if result, err := testStore(&fakeTx{
 		tag: fakeTag(0),
-	}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context) error { return nil }); err != nil || updated {
-		t.Fatalf("missing authorized session state change: updated=%t err=%v", updated, err)
+	}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+		return authusecase.AdminStateChangeResult{}, nil
+	}); err != nil || result.Kind != 0 {
+		t.Fatalf("missing authorized session state change: result=%+v err=%v", result, err)
+	}
+}
+
+func TestStoreStateChangeResultControlsCommit(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	hash := auth.Hash{1}
+	for _, testCase := range []struct {
+		name       string
+		result     authusecase.AdminStateChangeResult
+		wantCommit int
+		wantError  bool
+	}{
+		{
+			name: "business success commits",
+			result: authusecase.AdminStateChangeResult{
+				Kind: authusecase.BusinessSuccess,
+			},
+			wantCommit: 1,
+		},
+		{
+			name: "business rejection rolls back",
+			result: authusecase.AdminStateChangeResult{
+				Kind:   authusecase.BusinessRejection,
+				Status: 404,
+				Code:   "not_found",
+			},
+		},
+		{
+			name: "business unavailable rolls back",
+			result: authusecase.AdminStateChangeResult{
+				Kind:   authusecase.BusinessUnavailable,
+				Status: 503,
+				Code:   "generation_unavailable",
+			},
+		},
+		{
+			name: "unknown result fails closed",
+			result: authusecase.AdminStateChangeResult{
+				Kind:   authusecase.BusinessUnavailable,
+				Status: 503,
+				Code:   "internal_database_detail",
+			},
+			wantError: true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			transaction := &fakeTx{}
+			beginCount := 0
+			store := &Store{
+				pool: fakePool{
+					transaction: transaction,
+					beginCount:  &beginCount,
+				},
+			}
+			result, err := store.RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+				return testCase.result, nil
+			})
+			if (err != nil) != testCase.wantError || transaction.commits != testCase.wantCommit {
+				t.Fatalf("result=%+v err=%v commits=%d rollbacks=%d", result, err, transaction.commits, transaction.rollbacks)
+			}
+			if beginCount != 1 {
+				t.Fatalf("authorized state change began %d transactions, want 1", beginCount)
+			}
+			if transaction.rollbacks == 0 {
+				t.Fatal("transaction was not rolled back or committed")
+			}
+		})
+	}
+}
+
+func TestStateChangeOperationRecovery(t *testing.T) {
+	_, err := runStateChangeOperation(context.Background(), func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+		panic("unexpected operation failure")
+	}, transactionPersistence{
+		transaction: &fakeTx{},
+	})
+	if err == nil {
+		t.Fatal("panicking state change operation was not rejected")
 	}
 }
 
@@ -376,26 +477,40 @@ func TestStoreFailures(t *testing.T) {
 				pool: fakePool{
 					err: boom,
 				},
-			}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context) error { return nil })
+			}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+				return authusecase.AdminStateChangeResult{
+					Kind: authusecase.BusinessSuccess,
+				}, nil
+			})
 
 			return e
 		},
 		func() error {
 			_, e := testStore(&fakeTx{
 				exec: []error{boom},
-			}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context) error { return nil })
+			}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+				return authusecase.AdminStateChangeResult{
+					Kind: authusecase.BusinessSuccess,
+				}, nil
+			})
 
 			return e
 		},
 		func() error {
-			_, e := testStore(&fakeTx{}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context) error { return boom })
+			_, e := testStore(&fakeTx{}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+				return authusecase.AdminStateChangeResult{}, boom
+			})
 
 			return e
 		},
 		func() error {
 			_, e := testStore(&fakeTx{
 				commit: boom,
-			}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context) error { return nil })
+			}).RunAuthorizedAdminStateChange(ctx, hash, "admin@example.test", hash, now, func(context.Context, authusecase.AdminStateChangePersistence) (authusecase.AdminStateChangeResult, error) {
+				return authusecase.AdminStateChangeResult{
+					Kind: authusecase.BusinessSuccess,
+				}, nil
+			})
 
 			return e
 		},
@@ -458,6 +573,28 @@ func TestPGXAdapters(t *testing.T) {
 				}
 				if err := transaction.Rollback(ctx); err != nil {
 					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "transaction persistence exposes rows affected without driver type",
+			run: func(t *testing.T) {
+				persistence := transactionPersistence{
+					transaction: &fakeTx{
+						tag: fakeTag(3),
+					},
+				}
+				rowsAffected, err := persistence.Exec(ctx, "UPDATE example")
+				if err != nil || rowsAffected != 3 {
+					t.Fatalf("rows affected=%d error=%v", rowsAffected, err)
+				}
+				rowsAffected, err = (transactionPersistence{
+					transaction: &fakeTx{
+						exec: []error{errors.New("exec failed")},
+					},
+				}).Exec(ctx, "UPDATE example")
+				if err == nil || rowsAffected != 0 {
+					t.Fatalf("failed rows affected=%d error=%v", rowsAffected, err)
 				}
 			},
 		},

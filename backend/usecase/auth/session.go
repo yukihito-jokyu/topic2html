@@ -41,23 +41,26 @@ func (s *Service) AuthorizeRead(ctx context.Context, reference string) (GuardDec
 }
 
 // RunAuthorizedAdminStateChangeは認可・CSRF成功と業務更新を同一transactionに含めます。
-func (s *Service) RunAuthorizedAdminStateChange(ctx context.Context, input SessionInput, operation AdminStateChangeOperation) (GuardDecision, error) {
+func (s *Service) RunAuthorizedAdminStateChange(ctx context.Context, input SessionInput, operation AdminStateChangeOperation) (GuardDecision, AdminStateChangeResult, error) {
 	session, decision, err := s.authorizeMutation(ctx, input)
 	if err != nil || decision != GuardAllowed {
-		return decision, err
+		return decision, AdminStateChangeResult{}, err
 	}
 	if subtle.ConstantTimeCompare(s.security.Hash([]byte(input.CSRFToken)), session.CSRFTokenHash) != 1 {
-		return GuardForbidden, nil
+		return GuardForbidden, AdminStateChangeResult{}, nil
 	}
-	updated, err := s.store.RunAuthorizedAdminStateChange(ctx, s.security.Hash([]byte(input.SessionReference)), s.allowedEmail, s.security.Hash([]byte(input.CSRFToken)), s.clock.Now(), operation)
+	result, err := s.store.RunAuthorizedAdminStateChange(ctx, s.security.Hash([]byte(input.SessionReference)), s.allowedEmail, s.security.Hash([]byte(input.CSRFToken)), s.clock.Now(), operation)
 	if err != nil {
-		return GuardUnauthenticated, s.sessionError(ctx, "admin.mutation.failed")
+		return GuardUnauthenticated, AdminStateChangeResult{}, s.sessionError(ctx, "admin.mutation.failed")
 	}
-	if !updated {
-		return GuardUnauthenticated, nil
+	if result.Kind == 0 {
+		return GuardUnauthenticated, AdminStateChangeResult{}, nil
+	}
+	if err := result.Validate(); err != nil {
+		return GuardUnauthenticated, AdminStateChangeResult{}, s.sessionError(ctx, "admin.mutation.failed")
 	}
 
-	return GuardAllowed, nil
+	return GuardAllowed, result, nil
 }
 
 // Logoutはtrusted Originのlogoutを冪等に匿名状態へ収束させます。

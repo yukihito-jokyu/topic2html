@@ -77,8 +77,90 @@ test("保護操作の403はbootstrapでtokenを再取得し、503は障害状態
 	expect(sentCsrfHeader).toBe(true);
 	expect(bootstrapCount).toBe(2);
 	expect(controller.state).toEqual({ kind: "authenticated" });
+	const tokenAfterForbidden = controller.hasCsrfToken;
+	expect(tokenAfterForbidden).toBe(true);
 	responseStatus = 503;
 	await controller.fetchProtected("/admin/example");
+	expect(controller.hasCsrfToken).toBe(false);
+	expect(controller.state).toEqual({ kind: "unavailable", retry: "bootstrap" });
+});
+
+test("allowlist済みFeatureの503はtokenと認証状態を維持してresponseを返す", async () => {
+	const controller = new AdminAuthController(
+		{
+			bootstrap: async () => ({
+				authenticated: true,
+				csrfToken: crypto.randomUUID(),
+			}),
+			logout: async () => new Response(null, { status: 200 }),
+		},
+		() => {},
+		() => {},
+		{ kind: "loading" },
+		async () =>
+			new Response(
+				JSON.stringify({
+					error: { code: "generation_unavailable" },
+				}),
+				{ status: 503 },
+			),
+	);
+
+	await controller.bootstrap();
+	const response = await controller.fetchProtected("/admin/generation");
+	await expect(response.json()).resolves.toEqual({
+		error: { code: "generation_unavailable" },
+	});
+	expect(controller.hasCsrfToken).toBe(true);
+	expect(controller.state).toEqual({ kind: "authenticated" });
+});
+
+test("authentication_unavailableの503はtokenを破棄して再初期化へ遷移する", async () => {
+	const controller = new AdminAuthController(
+		{
+			bootstrap: async () => ({
+				authenticated: true,
+				csrfToken: crypto.randomUUID(),
+			}),
+			logout: async () => new Response(null, { status: 200 }),
+		},
+		() => {},
+		() => {},
+		{ kind: "loading" },
+		async () =>
+			new Response(
+				JSON.stringify({ error: { code: "authentication_unavailable" } }),
+				{ status: 503, headers: { "Content-Type": "application/json" } },
+			),
+	);
+
+	await controller.bootstrap();
+	await controller.fetchProtected("/admin/generation");
+	expect(controller.hasCsrfToken).toBe(false);
+	expect(controller.state).toEqual({ kind: "unavailable", retry: "bootstrap" });
+});
+
+test.each([
+	["malformed", "not-json"],
+	["code欠落", JSON.stringify({ error: {} })],
+	["未登録code", JSON.stringify({ error: { code: "unknown_feature_error" } })],
+])("503の%s応答は認証基盤障害へfail closedする", async (_label, body) => {
+	const controller = new AdminAuthController(
+		{
+			bootstrap: async () => ({
+				authenticated: true,
+				csrfToken: crypto.randomUUID(),
+			}),
+			logout: async () => new Response(null, { status: 200 }),
+		},
+		() => {},
+		() => {},
+		{ kind: "loading" },
+		async () => new Response(body, { status: 503 }),
+	);
+
+	await controller.bootstrap();
+	await controller.fetchProtected("/admin/generation");
 	expect(controller.hasCsrfToken).toBe(false);
 	expect(controller.state).toEqual({ kind: "unavailable", retry: "bootstrap" });
 });
@@ -171,4 +253,24 @@ test("logout通信例外はtokenを保持して再試行状態へ遷移する", 
 	await controller.logout();
 	expect(controller.hasCsrfToken).toBe(true);
 	expect(controller.state).toEqual({ kind: "unavailable", retry: "logout" });
+});
+
+test("logoutの401はtokenを破棄してログイン案内へ遷移する", async () => {
+	const controller = new AdminAuthController(
+		{
+			bootstrap: async () => ({
+				authenticated: true,
+				csrfToken: crypto.randomUUID(),
+			}),
+			logout: async () => new Response(null, { status: 401 }),
+		},
+		() => {},
+		() => {},
+		{ kind: "loading" },
+	);
+
+	await controller.bootstrap();
+	await controller.logout();
+	expect(controller.hasCsrfToken).toBe(false);
+	expect(controller.state).toEqual({ kind: "login", failed: false });
 });

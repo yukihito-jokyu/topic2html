@@ -8,12 +8,17 @@ import {
 	useState,
 } from "react";
 
-import { createAuthenticationApi } from "@/features/admin-auth/services/authentication";
+import {
+	createAuthenticationApi,
+	readErrorCode,
+} from "@/features/admin-auth/services/authentication";
 import type {
 	AdminAuthState,
 	AuthenticationApi,
+	ProtectedRequestOptions,
 	SameOriginPath,
 } from "@/features/admin-auth/types";
+import { ALLOWED_FEATURE_ERROR_CODES } from "@/features/admin-auth/types";
 
 export type AdminAuthBoundary = {
 	state: AdminAuthState;
@@ -85,21 +90,41 @@ export class AdminAuthController {
 	}
 
 	async handleProtectedResponse(status: number) {
+		return this.#handleProtectedResponse(status, false);
+	}
+
+	async #handleProtectedResponse(
+		status: number,
+		isMutation: boolean,
+		response?: Response,
+		allowedErrorCodes: readonly string[] = ALLOWED_FEATURE_ERROR_CODES,
+	) {
 		if (status === 401) {
 			this.#showLogin();
 			return;
 		}
-		if (status === 403) {
+		if (status === 403 && isMutation) {
 			await this.bootstrap();
 			return;
 		}
 		if (status === 503) {
+			const code = response ? await readErrorCode(response) : null;
+			if (
+				code !== "authentication_unavailable" &&
+				allowedErrorCodes.includes(code ?? "")
+			) {
+				return;
+			}
 			this.#csrfToken = null;
 			this.#setState({ kind: "unavailable", retry: "bootstrap" });
 		}
 	}
 
-	async fetchProtected(path: SameOriginPath, init: RequestInit = {}) {
+	async fetchProtected(
+		path: SameOriginPath,
+		init: RequestInit = {},
+		options: ProtectedRequestOptions = {},
+	) {
 		assertSameOriginPath(path);
 		const method = init.method?.toUpperCase() ?? "GET";
 		const headers = new Headers(init.headers);
@@ -116,7 +141,12 @@ export class AdminAuthController {
 			credentials: "same-origin",
 			headers,
 		});
-		await this.handleProtectedResponse(response.status);
+		await this.#handleProtectedResponse(
+			response.status,
+			method !== "GET" && method !== "HEAD",
+			response,
+			options.allowedErrorCodes ?? ALLOWED_FEATURE_ERROR_CODES,
+		);
 		return response;
 	}
 

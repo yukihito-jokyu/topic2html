@@ -54,8 +54,8 @@ func (*oauthTestStore) FindAdminSession(context.Context, domainauth.Hash) (domai
 func (*oauthTestStore) RevokeAdminSession(context.Context, domainauth.Hash, domainauth.Time) (bool, error) {
 	return false, nil
 }
-func (*oauthTestStore) RunAuthorizedAdminStateChange(context.Context, domainauth.Hash, string, domainauth.Hash, domainauth.Time, AdminStateChangeOperation) (bool, error) {
-	return false, nil
+func (*oauthTestStore) RunAuthorizedAdminStateChange(context.Context, domainauth.Hash, string, domainauth.Hash, domainauth.Time, AdminStateChangeOperation) (AdminStateChangeResult, error) {
+	return AdminStateChangeResult{}, nil
 }
 func (*oauthTestStore) DeleteExpiredProtectedRecords(context.Context, domainauth.Time) error {
 	return nil

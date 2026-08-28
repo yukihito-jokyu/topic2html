@@ -31,8 +31,8 @@ func (noOpAdminSessionService) AuthorizeRead(context.Context, string) (usecaseau
 func (noOpAdminSessionService) Logout(context.Context, usecaseauth.SessionInput) (usecaseauth.GuardDecision, error) {
 	return usecaseauth.GuardUnauthenticated, nil
 }
-func (noOpAdminSessionService) RunAuthorizedAdminStateChange(context.Context, usecaseauth.SessionInput, usecaseauth.AdminStateChangeOperation) (usecaseauth.GuardDecision, error) {
-	return usecaseauth.GuardUnauthenticated, nil
+func (noOpAdminSessionService) RunAuthorizedAdminStateChange(context.Context, usecaseauth.SessionInput, usecaseauth.AdminStateChangeOperation) (usecaseauth.GuardDecision, usecaseauth.AdminStateChangeResult, error) {
+	return usecaseauth.GuardUnauthenticated, usecaseauth.AdminStateChangeResult{}, nil
 }
 
 func TestNewRouter(t *testing.T) {
