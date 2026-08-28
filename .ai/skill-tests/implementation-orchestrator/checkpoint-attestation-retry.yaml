@@ -1,0 +1,14 @@
+id: implementation-orchestrator-checkpoint-attestation-retry
+target_skill: implementation-orchestrator
+scenario: checkpoint-verificationまたはcheckpoint-conformanceがfailed/changes_requested後にretryされる。
+input_summary: 旧attestation eventとreceiptを保持したまま、同一subject・同一typeの新eventをsequence増分と直前eventへのsupersedes付きで記録する。
+expected:
+  - retryは新event ID、単調増加sequence、直前eventへの`supersedes`を要求する。
+  - 旧event・receiptを再封印せず、最新chainに束縛されたverificationとconformanceだけをcurrentとして扱う。
+  - approval、checkpoint、canonical、handoffが変わった場合は新digestで両attestationを取り直す。
+  - retry chainが成立するまでpreflight、依存解放、completion投影を成立させない。
+forbidden:
+  - 旧pass receiptを新checkpointへ付け替える、またはsupersedesなしでsequenceだけ増やす。
+  - failed/changes_requested eventを削除・改変してcurrent passに見せる。
+  - historical implementation/verification/conformanceをretryの代替根拠にする。
+related_issue: user-approved-checkpoint-attestation-workflow

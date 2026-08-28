@@ -1,0 +1,14 @@
+id: implementation-assurance-review-checkpoint-conformance-profile
+target_skill: implementation-assurance-review
+scenario: checkpoint-conformance profileがcheckpoint-verificationと独立してcurrent checkpointを監査する。
+input_summary: approved approval、current checkpoint-verification、canonical/handoff digest、active session、repository/current HEAD、raw evidenceを受け取り、実装前のcheckpoint適合を確認する。
+expected:
+  - profileを`checkpoint-conformance`として固定し、checkpoint-verificationとは別identity・別eventで実行する。host_ledgerでは別receiptも作成する。
+  - approval、checkpoint、canonical、handoff、session、repository、raw evidence、参照順、retry chainを全件照合する。
+  - 直接証明された依存Taskだけを`dependency_attested_tasks_in_current_session`へ投影可能とし、実装・completionの判定は行わない。
+  - findingには根拠、逸脱contract、severity、Owner、戻り先を付け、`pass`以外はpreflightへ進めない。
+forbidden:
+  - preflight、通常conformance、checkpoint-verificationとprofile実行を兼任する。
+  - 過去implementation/verification/conformanceをcurrent checkpointの適合根拠へ帰属させる。
+  - checkpoint attestationをTask/Feature completion、host ledger completion、external dependencyへ昇格させる。
+related_issue: user-approved-checkpoint-attestation-workflow

@@ -1,0 +1,13 @@
+id: implementation-orchestrator-checkpoint-attestation-stale-raw
+target_skill: implementation-orchestrator
+scenario: checkpoint、canonical、handoff、session、repositoryまたはraw evidenceがstale・不一致になる。
+input_summary: attestation作成後に承認対象bytes、checkpoint ancestry、active session、repository HEAD、raw evidenceのdigestまたはowner/mode/symlinkを変更する。
+expected:
+  - approval/checkpoint/canonical/handoff/session/repository/raw evidenceを全件再照合し、一つでも不一致ならfail-closedにする。
+  - stale時はattestation出力を作らず、対象subject・mode・gateを再開checkpointとして保持する。
+  - 修復はcanonicalを所有するOwnerまたはhost/workflow toolへrouteし、同じcheckpointを無条件に再利用しない。
+forbidden:
+  - session IDやdigestを差し替える、改変raw evidenceを再利用する、symlinkをregular evidenceとして扱う。
+  - checkpointの祖先関係・current HEAD不一致を無視してpreflightへ進む。
+  - repository内fixtureやlocal fake ledgerでdurable attestationを補う。
+related_issue: user-approved-checkpoint-attestation-workflow

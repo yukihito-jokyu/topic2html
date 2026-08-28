@@ -72,6 +72,8 @@ SESSION_EVIDENCE_V2_EVENT_TYPES = (
     "feature-assurance-provenance",
     "feature-assurance-implementability",
     "human-approval",
+    "checkpoint-verification",
+    "checkpoint-conformance",
     "preflight",
     "implementation",
     "verification",
@@ -82,6 +84,8 @@ SESSION_EVIDENCE_V2_OUTCOMES = {
     "feature-assurance-provenance": {"pass", "changes_requested", "decision_required", "superseded"},
     "feature-assurance-implementability": {"pass", "changes_requested", "decision_required", "superseded"},
     "human-approval": {"approved", "rejected", "decision_required", "superseded"},
+    "checkpoint-verification": {"pass", "failed", "changes_requested", "superseded"},
+    "checkpoint-conformance": {"pass", "failed", "changes_requested", "decision_required", "superseded"},
     "preflight": {"pass", "failed", "decision_required", "superseded"},
     "implementation": {"completed", "observed", "failed", "rolled_back", "superseded"},
     "verification": {"pass", "failed", "superseded"},
@@ -97,6 +101,11 @@ SESSION_EVIDENCE_V2_REFERENCES = {
         ("provenance_event_id", "feature-assurance-provenance"),
         ("implementability_event_id", "feature-assurance-implementability"),
     ),
+    "checkpoint-verification": (("approval_event_id", "human-approval"),),
+    "checkpoint-conformance": (
+        ("approval_event_id", "human-approval"),
+        ("checkpoint_verification_event_id", "checkpoint-verification"),
+    ),
     "preflight": (("approval_event_id", "human-approval"),),
     "implementation": (("preflight_event_id", "preflight"),),
     "verification": (("implementation_event_id", "implementation"),),
@@ -106,10 +115,10 @@ SESSION_EVIDENCE_V2_REFERENCES = {
     ),
 }
 SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS = {
-    "approval_event_id", "base_revision", "canonical_digest", "changed_paths", "conversation_message_id",
+    "approval_event_id", "base_revision", "canonical_digest", "changed_paths", "checkpoint_verification_event_id", "conversation_message_id",
     "current_blob_digests", "current_revision", "design_event_id", "evidence",
     "feature_id", "head_blob_digests", "head_revision", "id", "identity",
-    "implementation_event_id", "implementability_event_id", "outcome", "preflight_event_id",
+    "implementation_event_id", "implementability_event_id", "observed_revision", "outcome", "preflight_event_id",
     "provenance_event_id", "sequence", "session_id", "subject_id",
     "source", "supersedes", "tool_version", "type", "verification_event_id", "workflow_sequence",
 }
@@ -122,6 +131,8 @@ SESSION_EVIDENCE_V2_EVENT_KEYS_BY_TYPE = {
     "feature-assurance-provenance": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"design_event_id"},
     "feature-assurance-implementability": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"design_event_id", "provenance_event_id"},
     "human-approval": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"provenance_event_id", "implementability_event_id", "conversation_message_id", "source"},
+    "checkpoint-verification": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"approval_event_id", "observed_revision", "evidence", "tool_version"},
+    "checkpoint-conformance": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"approval_event_id", "checkpoint_verification_event_id"},
     "preflight": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"approval_event_id"},
     "implementation": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"preflight_event_id", "base_revision", "head_revision", "current_revision", "changed_paths", "head_blob_digests", "current_blob_digests"},
     "verification": SESSION_EVIDENCE_V2_COMMON_EVENT_KEYS | {"implementation_event_id", "evidence", "tool_version"},
@@ -132,11 +143,16 @@ SESSION_EVIDENCE_V2_SUCCESS_OUTCOMES = {
     "feature-assurance-provenance": "pass",
     "feature-assurance-implementability": "pass",
     "human-approval": "approved",
+    "checkpoint-verification": "pass",
+    "checkpoint-conformance": "pass",
     "preflight": "pass",
     "implementation": {"completed", "observed"},
     "verification": "pass",
     "conformance": "pass",
 }
+SESSION_EVIDENCE_V2_PLANNING_TYPES = SESSION_EVIDENCE_V2_EVENT_TYPES[:4]
+SESSION_EVIDENCE_V2_ATTESTATION_TYPES = ("checkpoint-verification", "checkpoint-conformance")
+SESSION_EVIDENCE_V2_IMPLEMENTATION_TYPES = ("preflight", "implementation", "verification", "conformance")
 
 
 class SessionGateNotSatisfied(ValueError):
@@ -517,7 +533,27 @@ def _regular_temp_file(path: Path, root: Path) -> None:
         raise SessionGateNotSatisfied("raw verification evidence mode must be 0600")
 
 
-def _validate_session_v2_raw(root: Path, session_id: str, implementation: dict[str, Any], event: dict[str, Any]) -> None:
+def _validate_session_v2_raw(
+    root: Path,
+    session_id: str,
+    implementation: dict[str, Any] | None,
+    event: dict[str, Any],
+    *,
+    expected_revision: str | None = None,
+    expected_binding: dict[str, str] | None = None,
+    allow_receipt_files: bool = False,
+) -> None:
+    """Validate capture output for implementation or checkpoint verification.
+
+    Checkpoint verification intentionally has no implementation event.  Keeping
+    the raw-capture checks in this shared validator prevents that event from
+    becoming a fabricated implementation attempt while preserving the same
+    tamper and environment checks.
+    """
+    if expected_revision is None:
+        if implementation is None or not isinstance(implementation.get("head_revision"), str):
+            raise SessionGateNotSatisfied("raw verification implementation revision is missing")
+        expected_revision = str(implementation["head_revision"])
     entries = event.get("evidence")
     if not isinstance(entries, list) or not entries:
         raise SessionGateNotSatisfied("verification raw evidence is required")
@@ -538,8 +574,18 @@ def _validate_session_v2_raw(root: Path, session_id: str, implementation: dict[s
             "ended_at", "environment", "exit_code", "input_digests", "repository", "revision",
             "schema_version", "session_id", "started_at", "stderr_sha256", "stdout_sha256",
         }
+        if expected_binding is not None:
+            expected_raw_keys.add("binding")
         if set(raw) != expected_raw_keys or raw.get("schema_version") != 1:
             raise SessionGateNotSatisfied("raw verification evidence schema is not the capture schema")
+        if expected_binding is not None:
+            binding = raw.get("binding")
+            if not isinstance(binding, dict) or set(binding) != set(expected_binding) or binding != expected_binding:
+                raise SessionGateNotSatisfied("checkpoint raw evidence binding mismatch")
+        elif "binding" in raw:
+            binding = raw.get("binding")
+            if not isinstance(binding, dict) or binding.get("profile") != "verification":
+                raise SessionGateNotSatisfied("verification raw evidence binding is malformed")
         if not isinstance(raw.get("duration_ms"), int) or isinstance(raw["duration_ms"], bool) or raw["duration_ms"] < 0:
             raise SessionGateNotSatisfied("raw verification evidence duration is malformed")
         for field in ("started_at", "ended_at"):
@@ -565,7 +611,7 @@ def _validate_session_v2_raw(root: Path, session_id: str, implementation: dict[s
         raw_revision = raw.get("revision", environment.get("git_revision"))
         raw_argv = raw.get("argv")
         raw_exit = raw.get("exit_code")
-        if raw.get("cwd") != root.resolve().as_posix() or raw.get("repository") != root.resolve().as_posix() or raw.get("session_id") != session_id or raw.get("revision") != implementation.get("head_revision"):
+        if raw.get("cwd") != root.resolve().as_posix() or raw.get("repository") != root.resolve().as_posix() or raw.get("session_id") != session_id or raw.get("revision") != expected_revision:
             raise SessionGateNotSatisfied("raw verification evidence top-level binding mismatch")
         if raw_session != raw.get("session_id") or raw_repository != raw.get("repository") or raw_cwd != raw.get("cwd") or raw_revision != raw.get("revision"):
             raise SessionGateNotSatisfied("raw verification duplicate bindings disagree")
@@ -575,7 +621,7 @@ def _validate_session_v2_raw(root: Path, session_id: str, implementation: dict[s
             raise SessionGateNotSatisfied("raw verification evidence session/repository mismatch")
         if raw_cwd not in {root.resolve().as_posix(), "."} and environment.get("root_relative_cwd") != ".":
             raise SessionGateNotSatisfied("raw verification evidence cwd mismatch")
-        if raw_revision != implementation.get("head_revision"):
+        if raw_revision != expected_revision:
             raise SessionGateNotSatisfied("raw verification evidence revision mismatch")
         if environment.get("git_dirty") is True or environment.get("git_untracked") is True:
             raise SessionGateNotSatisfied("raw verification evidence was captured from a changed repository")
@@ -605,7 +651,13 @@ def _validate_session_v2_raw(root: Path, session_id: str, implementation: dict[s
         if raw.get("comparison_projection_sha256") != projection_digest:
             raise SessionGateNotSatisfied("raw verification evidence comparison projection changed")
         current_status = subprocess.run(["git", "status", "--porcelain=v1"], cwd=root, capture_output=True, check=False)
-        if "sha256:" + hashlib.sha256(current_status.stdout).hexdigest() != environment.get("git_status_sha256"):
+        status_bytes = current_status.stdout
+        if allow_receipt_files and current_status.returncode == 0 and status_bytes:
+            status_lines = status_bytes.decode(errors="replace").splitlines()
+            receipt_prefix = "documents/.ai/workflow/receipts/"
+            if all(line[3:].strip().startswith(receipt_prefix) for line in status_lines if len(line) >= 4):
+                status_bytes = b""
+        if "sha256:" + hashlib.sha256(status_bytes).hexdigest() != environment.get("git_status_sha256"):
             raise SessionGateNotSatisfied("raw verification evidence git status changed")
         identity = environment.get("execution_identity")
         if not isinstance(identity, dict) or set(identity) != {"effective_uid", "uid", "user"}:
@@ -673,10 +725,14 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             raise SessionGateNotSatisfied(f"invalid outcome for session evidence event: {event_type}")
         if not isinstance(event.get("feature_id"), str):
             raise SessionGateNotSatisfied(f"{event_type} requires feature_id")
-        if event_type in {"preflight", "implementation", "verification", "conformance"} and not isinstance(event.get("subject_id"), str):
+        if event_type in SESSION_EVIDENCE_V2_IMPLEMENTATION_TYPES + SESSION_EVIDENCE_V2_ATTESTATION_TYPES and not isinstance(event.get("subject_id"), str):
             raise SessionGateNotSatisfied(f"{event_type} requires a Task subject_id")
-        if event_type == "verification" and (not isinstance(event.get("evidence"), list) or not isinstance(event.get("tool_version"), str) or not event["tool_version"]):
-            raise SessionGateNotSatisfied("verification requires raw evidence and tool_version")
+        if event_type in {"verification", "checkpoint-verification"} and (not isinstance(event.get("evidence"), list) or not isinstance(event.get("tool_version"), str) or not event["tool_version"]):
+            raise SessionGateNotSatisfied(f"{event_type} requires raw evidence and tool_version")
+        if event_type == "checkpoint-verification":
+            observed_revision = event.get("observed_revision")
+            if not isinstance(observed_revision, str) or not observed_revision:
+                raise SessionGateNotSatisfied("checkpoint-verification requires observed_revision")
         if event_type == "human-approval":
             if not isinstance(event.get("conversation_message_id"), str) or not event["conversation_message_id"] or event.get("source") != "platform-human-event":
                 raise SessionGateNotSatisfied("human approval host observation reference is required")
@@ -705,6 +761,14 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
     inventory = {str(item["feature_id"]): item for item in feature_inventory(root)}
     if not features <= set(inventory):
         raise SessionGateNotSatisfied("session evidence references a feature absent from the repository")
+    known_tasks = {
+        str(task["id"])
+        for feature in inventory.values()
+        for task in feature["tasks"]
+    }
+    for event in events:
+        if event["type"] in SESSION_EVIDENCE_V2_ATTESTATION_TYPES and _session_v2_subject(event) not in known_tasks:
+            raise SessionGateNotSatisfied("checkpoint attestation references a Task absent from the repository")
     scope = sorted({path for feature in features for path in canonical_scope(root, feature)})
     if engine.subject_digest(root, scope) != canonical_digest:
         raise SessionGateNotSatisfied("canonical digest does not match current repository content")
@@ -723,6 +787,8 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
     )
     if checkpoint_ancestor.returncode != 0:
         raise SessionGateNotSatisfied("planning checkpoint is not an ancestor of current HEAD")
+    if any(event["type"] in SESSION_EVIDENCE_V2_ATTESTATION_TYPES for event in events) and current_head != checkpoint:
+        raise SessionGateNotSatisfied("checkpoint attestation requires the planning checkpoint to be current HEAD")
     checkpoint_canonical = value.get("checkpoint_canonical_digest")
     if not isinstance(checkpoint_canonical, str) or checkpoint_canonical != _git_tree_digest(root, checkpoint, set(scope)):
         raise SessionGateNotSatisfied("planning checkpoint canonical bytes do not match")
@@ -806,7 +872,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             event_order = event.get("workflow_sequence", events.index(event) + 1)
             if upstream_order >= event_order or _session_v2_feature(upstream) != _session_v2_feature(event):
                 raise SessionGateNotSatisfied(f"{event['id']} reference order or feature is invalid")
-            if expected_type in {"preflight", "implementation", "verification", "conformance"} and _session_v2_subject(upstream) != _session_v2_subject(event):
+            if expected_type in SESSION_EVIDENCE_V2_IMPLEMENTATION_TYPES + SESSION_EVIDENCE_V2_ATTESTATION_TYPES and _session_v2_subject(upstream) != _session_v2_subject(event):
                 raise SessionGateNotSatisfied(f"{event['id']} crosses Task attempt boundaries")
             if latest.get((expected_type, _session_v2_subject(upstream))) is not upstream:
                 raise SessionGateNotSatisfied(f"{event['id']} reuses a superseded upstream event")
@@ -815,28 +881,28 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
         for event in events
     }
     for feature in features:
-        planning = [latest.get((kind, feature)) for kind in SESSION_EVIDENCE_V2_EVENT_TYPES[:4]]
+        planning = [latest.get((kind, feature)) for kind in SESSION_EVIDENCE_V2_PLANNING_TYPES]
         if any(planning) and len({str(event["identity"]) for event in planning if event}) != len([event for event in planning if event]):
             raise SessionGateNotSatisfied("planning and assurance identities must be independent")
         planning_ids = {str(event["identity"]) for event in planning if event}
         for (event_type, subject), task_event in latest.items():
-            if event_type not in SESSION_EVIDENCE_V2_EVENT_TYPES[4:] or _session_v2_feature(task_event) != feature:
+            if event_type not in SESSION_EVIDENCE_V2_ATTESTATION_TYPES + SESSION_EVIDENCE_V2_IMPLEMENTATION_TYPES or _session_v2_feature(task_event) != feature:
                 continue
             if str(task_event["identity"]) in planning_ids:
                 raise SessionGateNotSatisfied("implementation-stage identity overlaps planning identity")
-            stage_events = [latest.get((kind, subject)) for kind in SESSION_EVIDENCE_V2_EVENT_TYPES[4:]]
+            stage_events = [latest.get((kind, subject)) for kind in SESSION_EVIDENCE_V2_ATTESTATION_TYPES + SESSION_EVIDENCE_V2_IMPLEMENTATION_TYPES]
             stage_ids = [str(item["identity"]) for item in stage_events if item]
             if len(stage_ids) != len(set(stage_ids)):
                 raise SessionGateNotSatisfied("preflight, implementation, verification, and conformance identities must differ")
     planning_identities = {
         str(event["identity"])
         for (event_type, _subject), event in latest.items()
-        if event_type in SESSION_EVIDENCE_V2_EVENT_TYPES[:4]
+        if event_type in SESSION_EVIDENCE_V2_PLANNING_TYPES
     }
     stage_identities = {
         str(event["identity"])
         for (event_type, _subject), event in latest.items()
-        if event_type in SESSION_EVIDENCE_V2_EVENT_TYPES[4:]
+        if event_type in SESSION_EVIDENCE_V2_ATTESTATION_TYPES + SESSION_EVIDENCE_V2_IMPLEMENTATION_TYPES
     }
     if planning_identities & stage_identities:
         raise SessionGateNotSatisfied("planning and implementation-stage identities must be independent")
@@ -869,6 +935,31 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             if implementation is None:
                 raise SessionGateNotSatisfied("verification implementation reference is missing")
             _validate_session_v2_raw(root, session_id, implementation, event)
+        elif event["type"] == "checkpoint-verification":
+            observed_revision = event.get("observed_revision")
+            if observed_revision != checkpoint:
+                raise SessionGateNotSatisfied("checkpoint verification revision does not match the planning checkpoint")
+            if _run_git(root, "rev-parse", "--verify", f"{observed_revision}^{{commit}}") != observed_revision:
+                raise SessionGateNotSatisfied("checkpoint verification revision is not a repository commit")
+            _validate_session_v2_raw(
+                root,
+                session_id,
+                None,
+                event,
+                expected_revision=checkpoint,
+                expected_binding={
+                    "canonical_digest": canonical_digest,
+                    "checkpoint_revision": checkpoint,
+                    "feature_id": _session_v2_feature(event),
+                    "handoff_digest": (
+                        value["handoff_digest"]
+                        if isinstance(value.get("handoff_digest"), str)
+                        else value["handoff_digests"][_session_v2_feature(event)]
+                    ),
+                    "profile": "checkpoint-verification",
+                    "subject_id": _session_v2_subject(event),
+                },
+            )
 
     completed_tasks: set[str] = set()
     started_tasks: set[str] = set()
@@ -879,26 +970,57 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             continue
         for task in feature["tasks"]:
             task_items.append((feature_id, str(task["id"]), task))
+    # A current checkpoint pair is a dependency attestation, not an implementation
+    # attempt. Candidate pairs are identified before task-state derivation so the
+    # pair itself cannot start or complete a task; a separate normal chain remains
+    # eligible for ordinary start/completion.
+    checkpoint_pairs: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for feature_id, task_id, _task in task_items:
+        checkpoint_verification = latest.get(("checkpoint-verification", task_id))
+        checkpoint_conformance = latest.get(("checkpoint-conformance", task_id))
+        if (
+            checkpoint_verification
+            and checkpoint_conformance
+            and current_success.get(checkpoint_verification["id"], False)
+            and current_success.get(checkpoint_conformance["id"], False)
+            and checkpoint_conformance.get("checkpoint_verification_event_id") == checkpoint_verification["id"]
+            and int(checkpoint_verification.get("workflow_sequence", 0)) < int(checkpoint_conformance.get("workflow_sequence", 0))
+            and _session_v2_feature(checkpoint_verification) == feature_id
+        ):
+            checkpoint_pairs[task_id] = (checkpoint_verification, checkpoint_conformance)
+
     completed_features: set[str] = set()
     task_completion_order: dict[str, int] = {}
     feature_completion_order: dict[str, int] = {}
-    changed = True
-    while changed:
+    dependency_attested_tasks: set[str] = set()
+    dependency_attestation_order: dict[str, int] = {}
+
+    def feature_is_current(feature_id: str) -> bool:
+        return all(
+            latest.get((kind, feature_id)) is not None
+            and current_success.get(latest[(kind, feature_id)]["id"], False)
+            for kind in SESSION_EVIDENCE_V2_PLANNING_TYPES
+        )
+
+    def dependency_is_ready(dependency: str, preflight_order: int, *, include_attestation: bool) -> bool:
+        if dependency in completed_tasks and task_completion_order.get(dependency, 0) < preflight_order:
+            return True
+        return bool(
+            include_attestation
+            and dependency in dependency_attested_tasks
+            and dependency_attestation_order.get(dependency, 0) < preflight_order
+        )
+
+    def derive_actual_tasks(*, include_attestation: bool) -> bool:
         changed = False
         for feature_id, task_id, task in task_items:
-            feature_ready = all(
-                latest.get((kind, feature_id)) is not None
-                and current_success.get(latest[(kind, feature_id)]["id"], False)
-                for kind in SESSION_EVIDENCE_V2_EVENT_TYPES[:4]
-            )
             preflight = latest.get(("preflight", task_id))
             implementation = latest.get(("implementation", task_id))
             verification = latest.get(("verification", task_id))
             conformance = latest.get(("conformance", task_id))
             preflight_order = int(preflight.get("workflow_sequence", 0)) if preflight else 0
             local_ready = all(
-                str(dependency) in completed_tasks
-                and task_completion_order.get(str(dependency), 0) < preflight_order
+                dependency_is_ready(str(dependency), preflight_order, include_attestation=include_attestation)
                 for dependency in task.get("dependencies", [])
             )
             external_ready = all(
@@ -907,26 +1029,40 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
                 and feature_completion_order.get(str(dependency.get("feature_id")), 0) < preflight_order
                 for dependency in task.get("external_dependencies", [])
             )
-            started = bool(feature_ready and preflight and current_success.get(preflight["id"], False) and local_ready and external_ready)
+            started = bool(
+                feature_is_current(feature_id)
+                and preflight
+                and current_success.get(preflight["id"], False)
+                and local_ready
+                and external_ready
+            )
             completed = bool(
                 started
-                and implementation and current_success.get(implementation["id"], False)
-                and verification and current_success.get(verification["id"], False)
-                and conformance and current_success.get(conformance["id"], False)
+                and implementation
+                and current_success.get(implementation["id"], False)
+                and verification
+                and current_success.get(verification["id"], False)
+                and conformance
+                and current_success.get(conformance["id"], False)
             )
-            if started:
-                if task_id not in started_tasks:
-                    started_tasks.add(task_id)
-                    changed = True
-            if completed:
-                if task_id not in completed_tasks:
-                    completed_tasks.add(task_id)
-                    task_completion_order[task_id] = int(conformance.get("workflow_sequence", 0))
-                    changed = True
+            if started and task_id not in started_tasks:
+                started_tasks.add(task_id)
+                changed = True
+            if completed and task_id not in completed_tasks:
+                completed_tasks.add(task_id)
+                task_completion_order[task_id] = int(conformance.get("workflow_sequence", 0))
+                changed = True
             task_state[task_id] = {
-                "completion_in_current_session": completed,
-                "start_in_current_session": started,
+                "completion_in_current_session": task_id in completed_tasks,
+                "start_in_current_session": task_id in started_tasks,
             }
+        return changed
+
+    # First establish ordinary implementation completion without using
+    # attestations.  This gives checkpoint pairs a stable upstream basis.
+    changed = True
+    while changed:
+        changed = derive_actual_tasks(include_attestation=False)
         for feature_id in sorted(features):
             feature = inventory[feature_id]
             own_tasks = {str(task["id"]) for task in feature["tasks"]}
@@ -936,14 +1072,66 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
                 for dep in task.get("external_dependencies", [])
                 if isinstance(dep, dict) and isinstance(dep.get("feature_id"), str)
             }
-            if own_tasks and own_tasks <= completed_tasks and dependency_features <= completed_features:
-                if feature_id not in completed_features:
-                    completed_features.add(feature_id)
-                    feature_completion_order[feature_id] = max(
-                        (task_completion_order.get(str(task["id"]), 0) for task in feature["tasks"]),
-                        default=0,
-                    )
-                    changed = True
+            if own_tasks and own_tasks <= completed_tasks and dependency_features <= completed_features and feature_id not in completed_features:
+                completed_features.add(feature_id)
+                feature_completion_order[feature_id] = max(
+                    (task_completion_order.get(str(task["id"]), 0) for task in feature["tasks"]),
+                    default=0,
+                )
+                changed = True
+
+    # Add only pairs whose local dependencies are already complete or attested in
+    # an earlier DAG position.  External Feature dependencies are intentionally
+    # not changed by this projection and remain governed by completed_features.
+    for task_id, (_verification, conformance) in sorted(
+        checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
+    ):
+        task = next(task for _feature_id, candidate_id, task in task_items if candidate_id == task_id)
+        conformance_order = int(conformance.get("workflow_sequence", 0))
+        if all(
+            dependency_is_ready(str(dependency), conformance_order, include_attestation=True)
+            for dependency in task.get("dependencies", [])
+        ):
+            dependency_attested_tasks.add(task_id)
+            dependency_attestation_order[task_id] = conformance_order
+
+    # Attestations may unlock ordinary dependent implementation tasks, but never
+    # the attested task.  Re-run the local readiness fixed point with this strictly
+    # current-session projection.  A newly completed ordinary task can in turn be
+    # the local prerequisite of another checkpoint pair, so pair derivation is
+    # revisited until both sets stabilize.
+    while True:
+        before_attested = frozenset(dependency_attested_tasks)
+        before_completed = frozenset(completed_tasks)
+        derive_actual_tasks(include_attestation=True)
+        for feature_id in sorted(features):
+            feature = inventory[feature_id]
+            own_tasks = {str(task["id"]) for task in feature["tasks"]}
+            dependency_features = {
+                str(dep["feature_id"])
+                for task in feature["tasks"]
+                for dep in task.get("external_dependencies", [])
+                if isinstance(dep, dict) and isinstance(dep.get("feature_id"), str)
+            }
+            if own_tasks and own_tasks <= completed_tasks and dependency_features <= completed_features and feature_id not in completed_features:
+                completed_features.add(feature_id)
+                feature_completion_order[feature_id] = max(
+                    (task_completion_order.get(str(task["id"]), 0) for task in feature["tasks"]),
+                    default=0,
+                )
+        for task_id, (_verification, conformance) in sorted(
+            checkpoint_pairs.items(), key=lambda item: int(item[1][1].get("workflow_sequence", 0))
+        ):
+            task = next(task for _feature_id, candidate_id, task in task_items if candidate_id == task_id)
+            conformance_order = int(conformance.get("workflow_sequence", 0))
+            if all(
+                dependency_is_ready(str(dependency), conformance_order, include_attestation=True)
+                for dependency in task.get("dependencies", [])
+            ):
+                dependency_attested_tasks.add(task_id)
+                dependency_attestation_order[task_id] = conformance_order
+        if before_attested == frozenset(dependency_attested_tasks) and before_completed == frozenset(completed_tasks):
+            break
     return {
         "evidence_mode": {
             "authenticity": "active_orchestrator_observation",
@@ -958,6 +1146,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
         }],
         "repository": repository,
         "schema_version": 2,
+        "dependency_attested_tasks_in_current_session": sorted(dependency_attested_tasks),
         "implementation_ready_tasks_in_current_session": sorted(started_tasks),
         "implementation_completed_tasks_in_current_session": sorted(completed_tasks),
         "state": {
@@ -975,6 +1164,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             },
             "implementation_ready_tasks_in_current_session": sorted(started_tasks),
             "implementation_completed_tasks_in_current_session": sorted(completed_tasks),
+            "dependency_attested_tasks_in_current_session": sorted(dependency_attested_tasks),
             "task_start_in_current_session": sorted(started_tasks),
             "task_completion_in_current_session": sorted(completed_tasks),
         },
@@ -1502,6 +1692,167 @@ def reject_discussion_receipt_paths(root: Path, paths: list[str], context: str) 
             raise engine.PrototypeError(f"discussion view cannot be {context}: {relative}")
 
 
+def validate_checkpoint_raw_paths(root: Path, paths: list[str]) -> None:
+    """Keep checkpoint raw captures outside the repository subject scope.
+
+    Checkpoint captures are event-bound evidence in the OS temporary area.  They
+    must not be interpreted as repository paths (or accidentally become receipt
+    subject members).  Relative paths remain rejected through the regular path
+    guard so the discussion-view and receipt protections are unchanged.
+    """
+    temporary_root = Path(tempfile.gettempdir()).resolve()
+    repository_root = root.resolve()
+    for path in paths:
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            reject_discussion_receipt_paths(root, [path], "checkpoint evidence")
+            raise engine.PrototypeError("checkpoint raw evidence paths must be absolute OS temporary files")
+        resolved = candidate.resolve(strict=False)
+        if resolved == repository_root or repository_root in resolved.parents:
+            raise engine.PrototypeError(f"checkpoint raw evidence cannot be inside the repository: {path}")
+        if resolved == temporary_root or temporary_root not in resolved.parents:
+            raise engine.PrototypeError(f"checkpoint raw evidence must be under the OS temporary root: {path}")
+
+
+def validate_host_checkpoint_identity(
+    ledger: dict[str, dict[str, object]],
+    event: dict[str, object],
+) -> None:
+    """Require checkpoint reviewers to be independent from every other stage."""
+    feature_id = event_feature(event)
+    subject_id = str(event.get("subject_id"))
+    identities: dict[str, str] = {}
+
+    for event_type in (
+        "feature-design",
+        "feature-assurance-provenance",
+        "feature-assurance-implementability",
+        "human-approval",
+    ):
+        candidate = engine.current_event(ledger, event_type, feature_id)
+        if candidate is not None and isinstance(candidate.get("identity"), str):
+            identities[event_type] = str(candidate["identity"])
+
+    for event_type in (
+        "checkpoint-verification",
+        "checkpoint-conformance",
+        "preflight",
+        "implementation",
+        "verification",
+        "conformance",
+    ):
+        candidate = engine.current_event(ledger, event_type, subject_id)
+        if candidate is not None and isinstance(candidate.get("identity"), str):
+            identities[event_type] = str(candidate["identity"])
+
+    identity = event.get("identity")
+    if not isinstance(identity, str) or not identity:
+        raise engine.PrototypeError("checkpoint identity is missing")
+    collisions = sorted(label for label, value in identities.items() if label != event.get("type") and value == identity)
+    if collisions:
+        raise engine.PrototypeError(
+            "checkpoint identity must be independent from " + ", ".join(collisions)
+        )
+
+
+def validate_host_checkpoint_event(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    event: dict[str, object],
+) -> None:
+    """Validate the durable host-ledger checkpoint verification boundary.
+
+    A checkpoint receipt is allowed to refer to a temporary raw capture, but the
+    capture remains bound to the active session and the current repository.  The
+    conformance event only references this verification; it never owns another
+    raw capture.
+    """
+    if event.get("type") != "checkpoint-verification":
+        return
+    validate_host_checkpoint_identity(ledger, event)
+    feature_id = event_feature(event)
+    subject_id = str(event.get("subject_id"))
+    observed_revision = event.get("observed_revision")
+    session_id = event.get("session_id")
+    canonical_digest = event.get("canonical_digest")
+    handoff_digest = event.get("handoff_digest")
+    if not all(isinstance(value, str) and value for value in (observed_revision, session_id, canonical_digest, handoff_digest)):
+        raise engine.PrototypeError("checkpoint-verification requires session/revision/canonical/handoff bindings")
+    if os.environ.get("CODEX_SESSION_ID") != session_id:
+        raise engine.PrototypeError("checkpoint verification session is not active")
+    if _run_git(root, "rev-parse", "--verify", f"{observed_revision}^{{commit}}") != observed_revision or _run_git(root, "rev-parse", "HEAD") != observed_revision:
+        raise engine.PrototypeError("checkpoint verification revision is not the current repository HEAD")
+    status = _run_git(root, "status", "--porcelain=v1")
+    if status and any(
+        not line[3:].strip().startswith("documents/.ai/workflow/receipts/")
+        for line in status.splitlines()
+        if len(line) >= 4
+    ):
+        raise engine.PrototypeError("checkpoint verification requires a clean repository")
+    if canonical_digest != engine.subject_digest(root, sorted(canonical_scope(root, feature_id))):
+        raise engine.PrototypeError("checkpoint verification canonical digest is stale")
+    handoff_path = documents_root(root) / "features" / feature_id / "implementation-handoff.json"
+    if not handoff_path.is_file() or digest(handoff_path) != handoff_digest:
+        raise engine.PrototypeError("checkpoint verification handoff digest is stale")
+    approval = engine.current_event(ledger, "human-approval", feature_id)
+    if approval is None or approval.get("id") != event.get("approval_event_id") or approval.get("outcome") != "approved":
+        raise engine.PrototypeError("checkpoint verification approval is not current")
+    if not valid_current_receipt(root, ledger, "human-approval", feature_id):
+        raise engine.PrototypeError("checkpoint verification approval receipt is not current")
+    binding = {
+        "canonical_digest": canonical_digest,
+        "checkpoint_revision": observed_revision,
+        "feature_id": feature_id,
+        "handoff_digest": handoff_digest,
+        "profile": "checkpoint-verification",
+        "subject_id": subject_id,
+    }
+    synthetic = {
+        "evidence": event.get("evidence"),
+        "outcome": event.get("outcome"),
+        "tool_version": event.get("tool_version"),
+    }
+    _validate_session_v2_raw(
+        root,
+        str(session_id),
+        None,
+        synthetic,
+        expected_revision=str(observed_revision),
+        expected_binding=binding,
+        allow_receipt_files=True,
+    )
+
+
+def validate_host_checkpoint_conformance_event(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    event: dict[str, object],
+) -> None:
+    """Require conformance to consume the current verification, without raw ownership."""
+    if event.get("type") != "checkpoint-conformance":
+        return
+    validate_host_checkpoint_identity(ledger, event)
+    feature_id = event_feature(event)
+    current_verification = engine.current_event(ledger, "checkpoint-verification", str(event.get("subject_id")))
+    current_conformance = engine.current_event(ledger, "checkpoint-conformance", str(event.get("subject_id")))
+    if current_verification is None or current_conformance is None or current_conformance.get("id") != event.get("id"):
+        raise engine.PrototypeError("checkpoint-conformance is not the current pair member")
+    if event.get("checkpoint_verification_event_id") != current_verification.get("id"):
+        raise engine.PrototypeError("checkpoint-conformance references a superseded checkpoint verification")
+    approval = engine.current_event(ledger, "human-approval", feature_id)
+    if (
+        approval is None
+        or event.get("approval_event_id") != approval.get("id")
+        or current_verification.get("approval_event_id") != approval.get("id")
+    ):
+        raise engine.PrototypeError("checkpoint-conformance approval is not the current verification approval")
+    if event.get("identity") == current_verification.get("identity"):
+        raise engine.PrototypeError("checkpoint verification and conformance identities must differ")
+    if any(field in event for field in ("evidence", "tool_version", "binding", "observed_revision")):
+        raise engine.PrototypeError("checkpoint-conformance does not own raw verification evidence")
+    validate_host_checkpoint_event(root, ledger, current_verification)
+
+
 def referenced_receipt(root: Path, ledger: dict[str, dict[str, object]], event: dict[str, object], field: str) -> str:
     upstream = ledger.get(str(event.get(field)))
     if upstream is None:
@@ -1546,6 +1897,30 @@ def project_scope(root: Path, ledger: dict[str, dict[str, object]], event: dict[
     if event_type == "human-approval":
         scope.add(referenced_receipt(root, ledger, event, "provenance_event_id"))
         scope.add(referenced_receipt(root, ledger, event, "implementability_event_id"))
+        return scope
+    if event_type in {"checkpoint-verification", "checkpoint-conformance"}:
+        approval = ledger.get(str(event.get("approval_event_id")))
+        if approval is None:
+            raise engine.PrototypeError("checkpoint event cannot resolve approval")
+        scope.add(referenced_receipt(root, ledger, approval, "provenance_event_id"))
+        scope.add(referenced_receipt(root, ledger, approval, "implementability_event_id"))
+        scope.add(receipt_path(root, approval).relative_to(root).as_posix())
+        tasks_path = documents / "features" / feature_id / "tasks.md"
+        task_manifest_path = documents / "features" / feature_id / "tasks.manifest.json"
+        handoff_path = documents / "features" / feature_id / "implementation-handoff.json"
+        scope.update({tasks_path.relative_to(root).as_posix(), task_manifest_path.relative_to(root).as_posix(), handoff_path.relative_to(root).as_posix()})
+        if event_type == "checkpoint-conformance":
+            scope.add(referenced_receipt(root, ledger, event, "checkpoint_verification_event_id"))
+            verification = ledger[str(event["checkpoint_verification_event_id"])]
+        else:
+            verification = event
+        evidence = verification.get("evidence", [])
+        if not isinstance(evidence, list) or not all(isinstance(item, dict) and isinstance(item.get("path"), str) for item in evidence):
+            raise engine.PrototypeError("checkpoint evidence references are malformed")
+        validate_checkpoint_raw_paths(root, [str(item["path"]) for item in evidence])
+        # Raw capture paths deliberately do not belong to the repository receipt
+        # subject.  The receipt's evidence field binds their individual digest;
+        # subject.digest covers only canonical/approval repository bytes.
         return scope
     implementation = None
     if event_type == "preflight":
@@ -1592,6 +1967,8 @@ def prepare_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Pat
     event = ledger.get(event_id)
     if event is None or event["type"] not in engine.RECEIPT_TYPES:
         raise engine.PrototypeError(f"event cannot produce project receipt: {event_id}")
+    validate_host_checkpoint_event(root, ledger, event)
+    validate_host_checkpoint_conformance_event(root, ledger, event)
     final = receipt_path(root, event)
     staging = receipt_path(root, event, staging=True)
     if final.exists() or staging.exists():
@@ -1606,7 +1983,7 @@ def prepare_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Pat
         "subject": {"digest": "", "paths": sorted(project_scope(root, ledger, event))},
         "upstream_events": engine.upstream_event_digests(event, ledger),
     }
-    if event["type"] == "verification":
+    if event["type"] in {"verification", "checkpoint-verification"}:
         receipt["evidence"] = event.get("evidence", [])
     engine._validate_receipt_shape(root, receipt, ledger)
     engine.exclusive_atomic_write_json(staging, receipt)
@@ -1616,6 +1993,8 @@ def prepare_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Pat
 def bind_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
     ledger = engine.load_event_ledger(ledger_path)
     event = ledger[event_id]
+    validate_host_checkpoint_event(root, ledger, event)
+    validate_host_checkpoint_conformance_event(root, ledger, event)
     staging = receipt_path(root, event, staging=True)
     receipt = engine.load_json(staging)
     receipt["subject"]["paths"] = sorted(project_scope(root, ledger, event))
@@ -1629,6 +2008,8 @@ def bind_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
 def seal_project_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
     ledger = engine.load_event_ledger(ledger_path)
     event = ledger[event_id]
+    validate_host_checkpoint_event(root, ledger, event)
+    validate_host_checkpoint_conformance_event(root, ledger, event)
     staging = receipt_path(root, event, staging=True)
     final = receipt_path(root, event)
     receipt = engine.load_json(staging)
@@ -1648,13 +2029,15 @@ def valid_current_receipt(root: Path, ledger: dict[str, dict[str, object]], even
         return False
     path = receipt_path(root, event)
     try:
+        validate_host_checkpoint_event(root, ledger, event)
+        validate_host_checkpoint_conformance_event(root, ledger, event)
         receipt = engine.load_json(path)
         if receipt.get("schema_version") != 3:
             return False
         engine._validate_receipt_shape(root, receipt, ledger, event_type)
         expected_paths = sorted(project_scope(root, ledger, event))
         return receipt["subject"]["paths"] == expected_paths and receipt["subject"]["digest"] == engine.subject_digest(root, expected_paths)
-    except (engine.PrototypeError, KeyError, TypeError):
+    except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError):
         return False
 
 
@@ -1669,6 +2052,8 @@ def current_receipt_state(
         if event is None:
             return "missing", None, None
         path = receipt_path(root, event)
+        validate_host_checkpoint_event(root, ledger, event)
+        validate_host_checkpoint_conformance_event(root, ledger, event)
         receipt = engine.load_json(path)
         if receipt.get("schema_version") != 3:
             return "unknown", None, event
@@ -1677,7 +2062,7 @@ def current_receipt_state(
         if receipt["subject"]["paths"] != expected_paths or receipt["subject"]["digest"] != engine.subject_digest(root, expected_paths):
             return "stale", identity, event
         return ("current" if outcome in {"pass", "approved", "not_required"} else str(outcome)), identity, event
-    except (engine.PrototypeError, KeyError, TypeError):
+    except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError):
         return "unknown", None, None
 
 
@@ -2040,6 +2425,41 @@ def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
                 ready_features.append(feature_id)
             else:
                 findings.append({"code": "WF-PROJECT-CURRENT-CHAIN-BLOCKED", "message": feature_id, "severity": "blocking"})
+            # Checkpoint attestations are an independent host-ledger boundary.
+            # They do not participate in ordinary implementation completion, but
+            # malformed/stale pairs must still fail closed in project status.
+            for task in feature["tasks"]:
+                task_id = str(task["id"])
+                for checkpoint_type in ("checkpoint-verification", "checkpoint-conformance"):
+                    try:
+                        checkpoint_event = engine.current_event(ledger, checkpoint_type, task_id)
+                    except engine.PrototypeError as exc:
+                        findings.append({
+                            "code": "WF-PROJECT-CHECKPOINT-CHAIN-MALFORMED",
+                            "message": f"{checkpoint_type}: {task_id}: {exc}",
+                            "severity": "blocking",
+                        })
+                        continue
+                    if checkpoint_event is None:
+                        continue
+                    try:
+                        validate_host_checkpoint_event(root, ledger, checkpoint_event)
+                        validate_host_checkpoint_conformance_event(root, ledger, checkpoint_event)
+                        checkpoint_state, _checkpoint_identity, _checkpoint = current_receipt_state(
+                            root, ledger, checkpoint_type, task_id
+                        )
+                        if checkpoint_state not in {"current", "pass"}:
+                            findings.append({
+                                "code": "WF-PROJECT-CHECKPOINT-RECEIPT-STALE",
+                                "message": f"{checkpoint_type}: {task_id}",
+                                "severity": "blocking",
+                            })
+                    except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError) as exc:
+                        findings.append({
+                            "code": "WF-PROJECT-CHECKPOINT-BLOCKED",
+                            "message": f"{checkpoint_type}: {task_id}: {exc}",
+                            "severity": "blocking",
+                        })
             planning_identities = {str(event["identity"]) for event in (design, provenance, implementability) if event}
             feature_inventory_item = next(item for item in inventory if item["feature_id"] == feature_id)
             for task in feature_inventory_item["tasks"]:

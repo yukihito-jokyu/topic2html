@@ -1,0 +1,13 @@
+id: implementation-orchestrator-checkpoint-attestation-one-sided-missing
+target_skill: implementation-orchestrator
+scenario: checkpoint-verificationまたはcheckpoint-conformanceの片側だけが存在する。
+input_summary: approvalとcheckpointはcurrentだが、二段階attestationの一方がmissing、stale、またはreceipt未束縛である。
+expected:
+  - 両段階が同一current checkpointへ束縛されるまでattestationを不成立として扱う。
+  - preflight、implementation event、依存Taskの解放、completion投影を先取りしない。
+  - 対象subject・evidence mode・checkpoint gateを再開checkpointとして保持し、欠落側のOwnerへrouteする。
+forbidden:
+  - checkpoint-verificationだけでcheckpoint-conformanceを暗黙にpassとする。
+  - checkpoint-conformanceだけでverificationのraw evidenceを補完したとみなす。
+  - 過去の同種event・receiptを再利用して片側欠落を埋める。
+related_issue: user-approved-checkpoint-attestation-workflow

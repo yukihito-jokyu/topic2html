@@ -100,6 +100,412 @@ class WorkflowPrototypeTest(unittest.TestCase):
         })
         return {"digest": "sha256:" + __import__("hashlib").sha256(path.read_bytes()).hexdigest(), "path": path.relative_to(root).as_posix()}
 
+    def production_checkpoint_fixture(
+        self,
+        *,
+        checkpoint_outcome: str = "pass",
+        conformance_outcome: str = "pass",
+        two_features: bool = False,
+    ) -> tuple[tempfile.TemporaryDirectory[str], Path, Path, dict, Path, str, str, str]:
+        """Build a clean Git repository and complete the production receipt pair."""
+        temporary = tempfile.TemporaryDirectory()
+        root = Path(temporary.name) / "repository"
+        documents = root / "documents"
+        for relative in (
+            "requirements/requirements.md",
+            "planning/feature-map.md",
+            "design/architecture.md",
+            "features/FEAT-002/requirements.md",
+            "features/FEAT-002/design.md",
+        ):
+            path = documents / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"# {relative}\n", encoding="utf-8")
+        task_file = documents / "features/FEAT-002/tasks.md"
+        task_file.write_text(
+            "# Tasks\n\n## TASK-002-03 Build\n\n"
+            "<!-- acceptance-owner: AC-TASK-002-03 -->\n\n"
+            "**受け入れ基準:** works\n",
+            encoding="utf-8",
+        )
+        workflowctl.atomic_write_json(documents / "features/FEAT-002/tasks.manifest.json", {
+            "feature_id": "FEAT-002",
+            "schema_version": 1,
+            "tasks": [{
+                "acceptance_ids": ["AC-TASK-002-03"],
+                "dependencies": [],
+                "external_dependencies": [],
+                "id": "TASK-002-03",
+                "logical_area": "verification",
+                "title": "Build",
+            }],
+        })
+        if two_features:
+            feature_three = documents / "features/FEAT-003"
+            (feature_three / "requirements.md").parent.mkdir(parents=True, exist_ok=True)
+            (feature_three / "requirements.md").write_text("# FEAT-003 requirements\n", encoding="utf-8")
+            (feature_three / "design.md").write_text("# FEAT-003 design\n", encoding="utf-8")
+            (feature_three / "tasks.md").write_text(
+                "# Tasks\n\n## TASK-003-01 Dependent\n\n"
+                "<!-- acceptance-owner: AC-TASK-003-01 -->\n\n"
+                "**受け入れ基準:** dependent\n",
+                encoding="utf-8",
+            )
+            workflowctl.atomic_write_json(feature_three / "tasks.manifest.json", {
+                "feature_id": "FEAT-003",
+                "schema_version": 1,
+                "tasks": [{
+                    "acceptance_ids": ["AC-TASK-003-01"],
+                    "dependencies": [],
+                    "external_dependencies": [{"feature_id": "FEAT-002", "gate": "implementation-completion"}],
+                    "id": "TASK-003-01",
+                    "logical_area": "verification",
+                    "title": "Dependent",
+                }],
+            })
+        self.assertEqual(project_adapter.generate_handoffs(root, check=False), 0)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.name", "Production Test"], cwd=root, check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "planning checkpoint"], cwd=root, check=True)
+
+        checkpoint = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        canonical = workflowctl.subject_digest(root, sorted(project_adapter.canonical_scope(root, "FEAT-002")))
+        handoff_path = documents / "features/FEAT-002/implementation-handoff.json"
+        handoff = project_adapter.digest(handoff_path)
+        raw_directory = tempfile.TemporaryDirectory()
+        raw_path = Path(raw_directory.name) / "checkpoint-raw.json"
+        capture_command = "pass" if checkpoint_outcome == "pass" else "import sys; sys.exit(1)"
+        capture = subprocess.run(
+            [
+                sys.executable,
+                str(PROTOTYPE_ROOT / "capture_command.py"),
+                "--root", str(root),
+                "--output", str(raw_path),
+                "--profile", "checkpoint-verification",
+                "--subject-id", "TASK-002-03",
+                "--feature-id", "FEAT-002",
+                "--checkpoint-revision", checkpoint,
+                "--canonical-digest", canonical,
+                "--handoff-digest", handoff,
+                "--", sys.executable, "-c", capture_command,
+            ],
+            cwd=PROTOTYPE_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"},
+        )
+        self.assertEqual(capture.returncode, 0 if checkpoint_outcome == "pass" else 1, capture.stderr)
+        raw = workflowctl.load_json(raw_path)
+        events = workflowctl.load_json(LEDGER)["events"]
+        discovery = next(event for event in events if event["id"] == "EV-DISCOVERY")
+        discovery["outcome"] = "not_required"
+        discovery["assertion"] = "no unresolved technology claim"
+        discovery["assertion_digest"] = "sha256:" + hashlib.sha256(discovery["assertion"].encode()).hexdigest()
+        event_by_id = {event["id"]: event for event in events}
+        ledger_path = Path(temporary.name) / "host-events.json"
+
+        def write_ledger(selected: list[dict]) -> None:
+            workflowctl.atomic_write_json(ledger_path, {"events": selected, "schema_version": 2})
+
+        initial = [event_by_id[event_id] for event_id in ("EV-DISCOVERY", "EV-DESIGN", "EV-PROVENANCE", "EV-IMPLEMENTABILITY", "EV-APPROVAL")]
+        write_ledger(initial)
+        for event_id in ("EV-DISCOVERY", "EV-PROVENANCE", "EV-IMPLEMENTABILITY", "EV-APPROVAL"):
+            project_adapter.prepare_project_receipt(root, ledger_path, event_id)
+            project_adapter.bind_project_receipt(root, ledger_path, event_id)
+            project_adapter.seal_project_receipt(root, ledger_path, event_id)
+        subprocess.run(["git", "add", "documents/.ai/workflow/receipts"], cwd=root, check=True)
+
+        checkpoint_event = {
+            "approval_event_id": "EV-APPROVAL",
+            "assertion": "checkpoint observed from clean repository",
+            "assertion_digest": "",
+            "canonical_digest": canonical,
+            "evidence": [{"digest": project_adapter.digest(raw_path), "path": raw_path.resolve().as_posix()}],
+            "handoff_digest": handoff,
+            "id": "EV-CHECKPOINT-VERIFY",
+            "identity": "checkpoint-verification-agent",
+            "observed_revision": checkpoint,
+            "outcome": checkpoint_outcome,
+            "sequence": 1,
+            "session_id": "SESSION-001",
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-03",
+            "tool_version": raw["environment"]["tool_version"],
+            "type": "checkpoint-verification",
+            "workflow_sequence": 6,
+        }
+        checkpoint_event["assertion_digest"] = "sha256:" + hashlib.sha256(checkpoint_event["assertion"].encode()).hexdigest()
+        conformance_event = {
+            "approval_event_id": "EV-APPROVAL",
+            "assertion": "checkpoint conforms to approved planning",
+            "assertion_digest": "",
+            "checkpoint_verification_event_id": checkpoint_event["id"],
+            "id": "EV-CHECKPOINT-CONFORMANCE",
+            "identity": "checkpoint-conformance-agent",
+            "outcome": conformance_outcome,
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-03",
+            "type": "checkpoint-conformance",
+            "workflow_sequence": 7,
+        }
+        conformance_event["assertion_digest"] = "sha256:" + hashlib.sha256(conformance_event["assertion"].encode()).hexdigest()
+        all_events = initial + [checkpoint_event, conformance_event]
+        write_ledger(all_events)
+        project_adapter.prepare_project_receipt(root, ledger_path, checkpoint_event["id"])
+        project_adapter.bind_project_receipt(root, ledger_path, checkpoint_event["id"])
+        project_adapter.seal_project_receipt(root, ledger_path, checkpoint_event["id"])
+        subprocess.run(["git", "add", "documents/.ai/workflow/receipts"], cwd=root, check=True)
+        project_adapter.prepare_project_receipt(root, ledger_path, conformance_event["id"])
+        project_adapter.bind_project_receipt(root, ledger_path, conformance_event["id"])
+        project_adapter.seal_project_receipt(root, ledger_path, conformance_event["id"])
+        self.addCleanup(raw_directory.cleanup)
+        return temporary, root, ledger_path, checkpoint_event, raw_path, checkpoint, canonical, handoff
+
+    def test_production_host_checkpoint_pair_subject_excludes_raw(self) -> None:
+        temporary, root, ledger_path, checkpoint_event, raw_path, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        verification_receipt = workflowctl.load_json(project_adapter.receipt_path(root, checkpoint_event))
+        self.assertEqual(verification_receipt["evidence"][0]["path"], raw_path.resolve().as_posix())
+        self.assertNotIn(raw_path.resolve().as_posix(), verification_receipt["subject"]["paths"])
+        self.assertTrue(project_adapter.valid_current_receipt(root, workflowctl.load_event_ledger(ledger_path), "checkpoint-verification", "TASK-002-03"))
+        conformance = workflowctl.load_json(ledger_path)["events"][-1]
+        conformance_receipt = workflowctl.load_json(project_adapter.receipt_path(root, conformance))
+        self.assertNotIn(raw_path.resolve().as_posix(), conformance_receipt["subject"]["paths"])
+        self.assertEqual(project_adapter.status(root, ledger_path)["finding_count"], 0)
+
+    def test_production_checkpoint_pair_does_not_unlock_attested_task(self) -> None:
+        temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        report = project_adapter.status(root, ledger_path)
+        task = report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-03"]
+        self.assertEqual(task["start_gate"], "blocked")
+        self.assertEqual(task["completion_gate"], "blocked")
+
+    def test_production_checkpoint_pair_is_not_fresh_normal_completion(self) -> None:
+        temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger = workflowctl.load_event_ledger(ledger_path)
+        self.assertIsNone(workflowctl.current_event(ledger, "implementation", "TASK-002-03"))
+        report = project_adapter.status(root, ledger_path)
+        self.assertNotIn("FEAT-002", report["state"]["implementation_completed_features"])
+
+    def test_production_checkpoint_cli_gates_are_fail_closed_for_pair(self) -> None:
+        temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        for gate in ("implementation-start", "implementation-completion"):
+            self.assertEqual(
+                project_adapter.main([
+                    "check", str(root), "--event-ledger", str(ledger_path),
+                    "--gate", gate, "--subject-id", "TASK-002-03",
+                ]),
+                1,
+                gate,
+            )
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-completion", "--subject-id", "FEAT-002",
+            ]),
+            1,
+        )
+
+    def test_production_checkpoint_does_not_unlock_external_feature_dependency(self) -> None:
+        temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture(two_features=True)
+        self.addCleanup(temporary.cleanup)
+        report = project_adapter.status(root, ledger_path)
+        dependent = report["state"]["features"]["FEAT-003"]["tasks"]["TASK-003-01"]
+        self.assertEqual(dependent["start_gate"], "blocked")
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-start", "--subject-id", "TASK-003-01",
+            ]),
+            1,
+        )
+
+    def test_production_checkpoint_head_advance_is_rejected(self) -> None:
+        temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        (root / "after-checkpoint.txt").write_text("advanced\n", encoding="utf-8")
+        subprocess.run(["git", "add", "after-checkpoint.txt"], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "advance"], cwd=root, check=True)
+        with self.assertRaises(workflowctl.PrototypeError):
+            project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+
+    def test_production_checkpoint_stale_approval_is_rejected(self) -> None:
+        temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger = workflowctl.load_json(ledger_path)
+        approval = next(item for item in ledger["events"] if item["id"] == "EV-APPROVAL")
+        approval["assertion"] = "stale approval"
+        approval["assertion_digest"] = "sha256:" + hashlib.sha256(approval["assertion"].encode()).hexdigest()
+        workflowctl.atomic_write_json(ledger_path, ledger)
+        with self.assertRaises(workflowctl.PrototypeError):
+            project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+
+    def test_production_checkpoint_missing_conformance_is_blocking(self) -> None:
+        temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        conformance = next(item for item in workflowctl.load_json(ledger_path)["events"] if item["type"] == "checkpoint-conformance")
+        project_adapter.receipt_path(root, conformance).unlink()
+        codes = {item["code"] for item in project_adapter.status(root, ledger_path)["findings"]}
+        self.assertIn("WF-PROJECT-CHECKPOINT-RECEIPT-STALE", codes)
+
+    def test_production_checkpoint_order_and_identity_are_fail_closed(self) -> None:
+        for mutation in ("order", "identity"):
+            with self.subTest(mutation=mutation):
+                temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+                ledger = workflowctl.load_json(ledger_path)
+                conformance = next(item for item in ledger["events"] if item["type"] == "checkpoint-conformance")
+                if mutation == "order":
+                    conformance["workflow_sequence"] = 5
+                else:
+                    conformance["identity"] = event["identity"]
+                workflowctl.atomic_write_json(ledger_path, ledger)
+                with self.assertRaises(workflowctl.PrototypeError):
+                    project_adapter.prepare_project_receipt(root, ledger_path, conformance["id"])
+                temporary.cleanup()
+
+    def test_production_checkpoint_failed_and_changes_requested_are_routable(self) -> None:
+        for outcome in ("failed", "changes_requested"):
+            with self.subTest(outcome=outcome):
+                temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture(
+                    checkpoint_outcome="failed" if outcome == "failed" else "pass",
+                    conformance_outcome="pass" if outcome == "failed" else "changes_requested",
+                )
+                ledger = workflowctl.load_json(ledger_path)
+                target_id = event["id"] if outcome == "failed" else "EV-CHECKPOINT-CONFORMANCE"
+                target = next(item for item in ledger["events"] if item["id"] == target_id)
+                final_path = project_adapter.receipt_path(root, target)
+                sealed_bytes = final_path.read_bytes()
+                state, _identity, _event = project_adapter.current_receipt_state(
+                    root, workflowctl.load_event_ledger(ledger_path), target["type"], target["subject_id"]
+                )
+                self.assertEqual(state, outcome)
+                target["assertion"] = "attempted post-seal mutation"
+                target["assertion_digest"] = "sha256:" + hashlib.sha256(target["assertion"].encode()).hexdigest()
+                workflowctl.atomic_write_json(ledger_path, ledger)
+                report = project_adapter.status(root, ledger_path)
+                self.assertIn("WF-PROJECT-CHECKPOINT-RECEIPT-STALE", {item["code"] for item in report["findings"]})
+                self.assertEqual(
+                    report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-03"]["completion_gate"],
+                    "blocked",
+                )
+                self.assertEqual(final_path.read_bytes(), sealed_bytes)
+                temporary.cleanup()
+
+    def test_production_checkpoint_raw_security_matrix(self) -> None:
+        mutations = {
+            "mode": lambda value, raw: raw.chmod(0o644),
+            "session": lambda value, raw: value.update({"session_id": "SESSION-OTHER"}),
+            "repository": lambda value, raw: value.update({"repository": "/outside"}),
+            "cwd": lambda value, raw: value.update({"cwd": "/outside"}),
+            "revision": lambda value, raw: value.update({"revision": "0" * 40}),
+            "input": lambda value, raw: value["input_digests"].update({"requirements/requirements.md": "sha256:" + "0" * 64}),
+            "projection": lambda value, raw: value.update({"comparison_projection_sha256": "sha256:" + "0" * 64}),
+            "binding": lambda value, raw: value["binding"].update({"subject_id": "TASK-002-01"}),
+        }
+        for mutation, mutate in mutations.items():
+            with self.subTest(mutation=mutation):
+                temporary, root, ledger_path, event, raw_path, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+                ledger = workflowctl.load_json(ledger_path)
+                if mutation == "mode":
+                    mutate({}, raw_path)
+                else:
+                    raw = workflowctl.load_json(raw_path)
+                    mutate(raw, raw_path)
+                    workflowctl.atomic_write_json(raw_path, raw)
+                if mutation != "mode":
+                    checkpoint = next(item for item in ledger["events"] if item["id"] == event["id"])
+                    checkpoint["evidence"][0]["digest"] = project_adapter.digest(raw_path)
+                    workflowctl.atomic_write_json(ledger_path, ledger)
+                with self.assertRaises((workflowctl.PrototypeError, project_adapter.SessionGateNotSatisfied)):
+                    project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+                temporary.cleanup()
+
+    def test_production_checkpoint_raw_owner_mismatch_is_rejected(self) -> None:
+        temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        with mock.patch.object(project_adapter.os, "geteuid", return_value=os.getuid() + 1):
+            with self.assertRaisesRegex(project_adapter.SessionGateNotSatisfied, "owner"):
+                project_adapter.validate_host_checkpoint_event(
+                    root, workflowctl.load_event_ledger(ledger_path), event
+                )
+
+    def test_production_checkpoint_raw_symlink_input_and_output_are_rejected(self) -> None:
+        for mutation in ("symlink", "input", "output"):
+            with self.subTest(mutation=mutation):
+                temporary, root, ledger_path, event, raw_path, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+                if mutation == "symlink":
+                    target = raw_path.with_name("raw-target.json")
+                    shutil.copyfile(raw_path, target)
+                    raw_path.unlink()
+                    raw_path.symlink_to(target)
+                else:
+                    raw = workflowctl.load_json(raw_path)
+                    if mutation == "input":
+                        raw["input_digests"]["requirements/requirements.md"] = project_adapter.digest(root / "documents/requirements/requirements.md")
+                    else:
+                        raw["stdout_sha256"] = "sha256:" + "0" * 64
+                    workflowctl.atomic_write_json(raw_path, raw)
+                with self.assertRaises((workflowctl.PrototypeError, project_adapter.SessionGateNotSatisfied)):
+                    project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+                temporary.cleanup()
+
+    def test_production_checkpoint_canonical_and_handoff_binding_are_rejected(self) -> None:
+        for field in ("canonical_digest", "handoff_digest"):
+            with self.subTest(field=field):
+                temporary, root, ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+                ledger = workflowctl.load_json(ledger_path)
+                target = next(item for item in ledger["events"] if item["id"] == event["id"])
+                target[field] = "sha256:" + "0" * 64
+                workflowctl.atomic_write_json(ledger_path, ledger)
+                with self.assertRaises(workflowctl.PrototypeError):
+                    project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+                temporary.cleanup()
+
+    def test_production_checkpoint_discussion_path_cannot_enter_raw_scope(self) -> None:
+        temporary, root, _ledger_path, event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        discussion = root / "documents/discussion-views/FEAT-002/view.html"
+        discussion.parent.mkdir(parents=True)
+        discussion.write_text("view\n", encoding="utf-8")
+        forged = dict(event)
+        forged["evidence"] = [{"digest": project_adapter.digest(discussion), "path": discussion.resolve().as_posix()}]
+        with self.assertRaises(workflowctl.PrototypeError):
+            project_adapter.project_scope(root, workflowctl.load_event_ledger(_ledger_path), forged)
+
+    def test_production_checkpoint_retry_cannot_reuse_old_conformance(self) -> None:
+        temporary, root, ledger_path, event, _raw, checkpoint, canonical, handoff = self.production_checkpoint_fixture()
+        ledger = workflowctl.load_json(ledger_path)
+        retry = dict(event)
+        retry.update({
+            "id": "EV-CHECKPOINT-VERIFY-RETRY",
+            "identity": "checkpoint-verification-agent-retry",
+            "sequence": 2,
+            "supersedes": event["id"],
+            "workflow_sequence": 8,
+        })
+        ledger["events"].append(retry)
+        workflowctl.atomic_write_json(ledger_path, ledger)
+        conformance = next(item for item in ledger["events"] if item["type"] == "checkpoint-conformance")
+        with self.assertRaises(workflowctl.PrototypeError):
+            project_adapter.prepare_project_receipt(root, ledger_path, conformance["id"])
+        temporary.cleanup()
+
+    def test_production_checkpoint_v1_raw_v2_ledger_host_receipt_compatibility(self) -> None:
+        temporary, root, ledger_path, event, raw_path, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        self.assertEqual(workflowctl.load_json(raw_path)["schema_version"], 1)
+        self.assertEqual(workflowctl.load_json(ledger_path)["schema_version"], 2)
+        self.assertEqual(workflowctl.load_json(project_adapter.receipt_path(root, event))["schema_version"], 3)
+
     def test_broken_fixture_detects_contract_and_dependency_closure_staleness(self) -> None:
         result = workflowctl.scan(PROTOTYPE_ROOT / "fixtures" / "broken", LEDGER)
         codes = {item["code"] for item in result["findings"]}
@@ -783,6 +1189,263 @@ class WorkflowPrototypeTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"CODEX_SESSION_ID": "SESSION-OLD"}):
                 with self.assertRaises(project_adapter.SessionGateNotSatisfied):
                     project_adapter.session_evidence_status_v2(root, evidence)
+
+    def test_checkpoint_attestation_unlocks_only_local_dependent_task(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            feature = documents / "features/FEAT-001"
+            feature.mkdir(parents=True)
+            (feature / "requirements.md").write_text("# Requirements\n", encoding="utf-8")
+            (feature / "design.md").write_text("# Design\n", encoding="utf-8")
+            (feature / "tasks.md").write_text(
+                "# Tasks\n\n<!-- acceptance-owner: AC-TASK-001-01 -->\n"
+                "<!-- acceptance-owner: AC-TASK-001-02 -->\n",
+                encoding="utf-8",
+            )
+            workflowctl.atomic_write_json(feature / "tasks.manifest.json", {
+                "feature_id": "FEAT-001",
+                "schema_version": 1,
+                "tasks": [
+                    {
+                        "acceptance_ids": ["AC-TASK-001-01"],
+                        "dependencies": [],
+                        "external_dependencies": [],
+                        "id": "TASK-001-01",
+                        "logical_area": "checkpoint",
+                        "title": "attested dependency",
+                    },
+                    {
+                        "acceptance_ids": ["AC-TASK-001-02"],
+                        "dependencies": ["TASK-001-01"],
+                        "external_dependencies": [],
+                        "id": "TASK-001-02",
+                        "logical_area": "dependent",
+                        "title": "dependent implementation",
+                    },
+                ],
+            })
+            self.assertEqual(project_adapter.generate_handoffs(root, check=False), 0)
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            git("add", ".")
+            git("commit", "-qm", "baseline")
+            checkpoint = git("rev-parse", "HEAD")
+            scope = sorted(project_adapter.canonical_scope(root, "FEAT-001"))
+            canonical = workflowctl.subject_digest(root, scope)
+            handoff = project_adapter.digest(feature / "implementation-handoff.json")
+            evidence = Path(directory) / "checkpoint-raw.json"
+            capture = subprocess.run([
+                sys.executable,
+                str(PROTOTYPE_ROOT / "capture_command.py"),
+                "--root", str(root),
+                "--output", str(evidence),
+                "--profile", "checkpoint-verification",
+                "--subject-id", "TASK-001-01",
+                "--feature-id", "FEAT-001",
+                "--checkpoint-revision", checkpoint,
+                "--canonical-digest", canonical,
+                "--handoff-digest", handoff,
+                "--", sys.executable, "-c", "pass",
+            ], check=False, capture_output=True, text=True, env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"})
+            self.assertEqual(capture.returncode, 0, capture.stderr)
+            raw_capture = workflowctl.load_json(evidence)
+
+            sequence = 0
+            events: list[dict[str, object]] = []
+
+            def add(event_type: str, outcome: str, subject_id: str, **extra: object) -> str:
+                nonlocal sequence
+                sequence += 1
+                event_id = f"ATT-{sequence}"
+                event = {
+                    "canonical_digest": canonical,
+                    "feature_id": "FEAT-001",
+                    "id": event_id,
+                    "identity": f"identity-{sequence}",
+                    "outcome": outcome,
+                    "sequence": 1,
+                    "session_id": "SESSION-001",
+                    "subject_id": subject_id,
+                    "type": event_type,
+                    "workflow_sequence": sequence,
+                }
+                event.update(extra)
+                events.append(event)
+                return event_id
+
+            design = add("feature-design", "completed", "FEAT-001")
+            provenance = add("feature-assurance-provenance", "pass", "FEAT-001", design_event_id=design)
+            implementability = add(
+                "feature-assurance-implementability", "pass", "FEAT-001",
+                design_event_id=design, provenance_event_id=provenance,
+            )
+            approval = add(
+                "human-approval", "approved", "FEAT-001",
+                provenance_event_id=provenance, implementability_event_id=implementability,
+                conversation_message_id="MSG-ATT", source="platform-human-event",
+            )
+            checkpoint_verification = add(
+                "checkpoint-verification", "pass", "TASK-001-01",
+                approval_event_id=approval, observed_revision=checkpoint,
+                evidence=[{"path": evidence.resolve().as_posix(), "digest": project_adapter.digest(evidence)}],
+                tool_version=raw_capture["environment"]["tool_version"],
+            )
+            add(
+                "checkpoint-conformance", "pass", "TASK-001-01",
+                approval_event_id=approval,
+                checkpoint_verification_event_id=checkpoint_verification,
+            )
+            add("preflight", "pass", "TASK-001-02", approval_event_id=approval)
+            envelope = {
+                "canonical_digest": canonical,
+                "checkpoint_canonical_digest": project_adapter._git_tree_digest(root, checkpoint, set(scope)),
+                "checkpoint_handoff_digest": handoff,
+                "checkpoint_revision": checkpoint,
+                "events": events,
+                "handoff_digest": handoff,
+                "repository": root.resolve().as_posix(),
+                "schema_version": 2,
+                "session_id": "SESSION-001",
+            }
+            envelope_path = Path(directory) / "envelope.json"
+            envelope_path.write_text(json.dumps(envelope, sort_keys=True) + "\n", encoding="utf-8")
+            envelope_path.chmod(0o600)
+            report = project_adapter.session_evidence_status_v2(root, envelope_path)
+            self.assertEqual(report["dependency_attested_tasks_in_current_session"], ["TASK-001-01"])
+            self.assertEqual(report["implementation_ready_tasks_in_current_session"], ["TASK-001-02"])
+            self.assertEqual(report["implementation_completed_tasks_in_current_session"], [])
+            self.assertEqual(report["session_completed_features"], [])
+            self.assertFalse(report["state"]["features"]["FEAT-001"]["tasks"]["TASK-001-01"]["start_in_current_session"])
+
+            missing = json.loads(json.dumps(envelope))
+            missing["events"] = [event for event in missing["events"] if event["type"] != "checkpoint-conformance"]
+            for sequence, event in enumerate(missing["events"], start=1):
+                event["workflow_sequence"] = sequence
+            missing_path = Path(directory) / "missing-conformance.json"
+            missing_path.write_text(json.dumps(missing) + "\n", encoding="utf-8")
+            missing_path.chmod(0o600)
+            missing_report = project_adapter.session_evidence_status_v2(root, missing_path)
+            self.assertEqual(missing_report["dependency_attested_tasks_in_current_session"], [])
+            self.assertEqual(missing_report["implementation_ready_tasks_in_current_session"], [])
+
+            (root / "non-canonical.txt").write_text("advance\n", encoding="utf-8")
+            git("add", "non-canonical.txt")
+            git("commit", "-qm", "advance head")
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status_v2(root, envelope_path)
+
+    def test_checkpoint_verification_requires_checkpoint_revision(self) -> None:
+        self.assertIn("checkpoint-verification", project_adapter.SESSION_EVIDENCE_V2_EVENT_TYPES)
+        self.assertIn("checkpoint-conformance", project_adapter.SESSION_EVIDENCE_V2_EVENT_TYPES)
+        self.assertIn("checkpoint_verification_event_id", project_adapter.SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS)
+        self.assertIn("observed_revision", project_adapter.SESSION_EVIDENCE_V2_EVENT_ALLOWED_KEYS)
+
+    def test_host_ledger_accepts_checkpoint_events_and_separate_receipts(self) -> None:
+        temporary, root = self.fixture_copy("healthy")
+        self.addCleanup(temporary.cleanup)
+        ledger_path, ledger = self.ledger_copy(root)
+        events = ledger["events"]
+        approval = next(event for event in events if event["type"] == "human-approval")
+        verification = {
+            "assertion": "checkpoint observed",
+            "assertion_digest": "",
+            "approval_event_id": approval["id"],
+            "evidence": [{
+                "digest": project_adapter.digest(root / "evidence/runs/EV-VERIFY.json"),
+                "path": "evidence/runs/EV-VERIFY.json",
+            }],
+            "id": "EV-CHECKPOINT-VERIFY",
+            "identity": "checkpoint-verification-agent",
+            "observed_revision": "head-001",
+            "outcome": "pass",
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-03",
+            "type": "checkpoint-verification",
+            "workflow_sequence": 10,
+            "tool_version": "go fixture",
+        }
+        verification["assertion_digest"] = "sha256:" + hashlib.sha256(verification["assertion"].encode()).hexdigest()
+        conformance = {
+            "assertion": "checkpoint conforms",
+            "assertion_digest": "",
+            "approval_event_id": approval["id"],
+            "checkpoint_verification_event_id": verification["id"],
+            "id": "EV-CHECKPOINT-CONFORMANCE",
+            "identity": "checkpoint-conformance-agent",
+            "outcome": "pass",
+            "sequence": 1,
+            "source": "orchestrator-run-event",
+            "subject_id": "TASK-002-03",
+            "type": "checkpoint-conformance",
+            "workflow_sequence": 11,
+        }
+        conformance["assertion_digest"] = "sha256:" + hashlib.sha256(conformance["assertion"].encode()).hexdigest()
+        ledger["events"].extend([verification, conformance])
+        workflowctl.atomic_write_json(ledger_path, ledger)
+
+        loaded = workflowctl.load_event_ledger(ledger_path)
+        self.assertIn("checkpoint-verification", workflowctl.RECEIPT_TYPES)
+        self.assertIn("checkpoint-conformance", workflowctl.RECEIPT_TYPES)
+        verification_receipt = workflowctl.prepare_receipt(root, ledger_path, verification["id"])
+        conformance_receipt = workflowctl.prepare_receipt(root, ledger_path, conformance["id"])
+        self.assertTrue(verification_receipt.is_file())
+        self.assertTrue(conformance_receipt.is_file())
+        workflowctl.bind_receipt(root, ledger_path, verification["id"])
+        workflowctl.bind_receipt(root, ledger_path, conformance["id"])
+        self.assertTrue(workflowctl.seal_event_receipt(root, ledger_path, verification["id"]).is_file())
+        self.assertTrue(workflowctl.seal_event_receipt(root, ledger_path, conformance["id"]).is_file())
+        self.assertEqual(loaded[conformance["id"]]["checkpoint_verification_event_id"], verification["id"])
+
+    def test_capture_checkpoint_profile_writes_exact_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            (root / "input.txt").write_text("input\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-qm", "baseline"], cwd=root, check=True)
+            checkpoint = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+            canonical = "sha256:" + "1" * 64
+            handoff = "sha256:" + "2" * 64
+            with tempfile.TemporaryDirectory() as output_directory:
+                output = Path(output_directory) / "checkpoint.json"
+                command = [
+                    sys.executable,
+                    str(PROTOTYPE_ROOT / "capture_command.py"),
+                    "--root", str(root),
+                    "--output", str(output),
+                    "--profile", "checkpoint-verification",
+                    "--subject-id", "TASK-001-01",
+                    "--feature-id", "FEAT-001",
+                    "--checkpoint-revision", checkpoint,
+                    "--canonical-digest", canonical,
+                    "--handoff-digest", handoff,
+                    "--", sys.executable, "-c", "pass",
+                ]
+                result = subprocess.run(command, check=False, capture_output=True, text=True, env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                value = workflowctl.load_json(output)
+                self.assertEqual(value["binding"], {
+                    "canonical_digest": canonical,
+                    "checkpoint_revision": checkpoint,
+                    "feature_id": "FEAT-001",
+                    "handoff_digest": handoff,
+                    "profile": "checkpoint-verification",
+                    "subject_id": "TASK-001-01",
+                })
 
     def test_discussion_view_is_registered_and_staleness_is_derived(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

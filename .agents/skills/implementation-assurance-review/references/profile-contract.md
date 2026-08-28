@@ -8,6 +8,14 @@
 - 不足が実装方法の局所選択なら開始可、Product・architecture・security contractなら開始不可とする。
 - `session_evidence` schema v2では、active session、同一repository/canonical、イベント参照順とretry chain、preflight/実装/verification/conformance identityの相互分離を検査する。v1はplanning-ready専用であり、session evidenceからdurable gateやreceiptを導出しない。
 
+## Checkpoint conformance
+
+- `checkpoint-verification`のcurrent eventを必須入力とし、`host_ledger`ではそのcurrent receiptも束縛する。approval、checkpoint revision、canonical/handoff bytes、repository/current HEAD、active session、raw evidenceのowner/mode/symlink/revision/digestと機械可読bindingを同じsubjectへ束縛して検査する。raw evidenceはcheckpoint-verificationだけが所有し、checkpoint-conformanceはそのcurrent raw bindingを意味監査する。
+- `checkpoint-verification → checkpoint-conformance → preflight`の参照順、別identity、同一current checkpoint、retryのsequence/直前`supersedes`を確認する。片側欠落、stale、順序逆転、identity衝突、過去eventの再利用は`failed`または`changes_requested`としてfail-closedにする。
+- checkpointが直接観測した依存Taskだけを`dependency_attested_tasks_in_current_session`へ投影できる。投影は同一sessionの依存解放に限定し、Task/Feature completion、通常の`implementation-completion`、host ledger completion、`external_dependencies`の充足を導出しない。
+- historical implementation attributionを禁止する。過去のimplementation、verification、conformance、completionをcurrent checkpointの適合・依存attestationとして再利用しない。
+- `checkpoint-conformance`は実装後`conformance`、実装前`preflight`、および`checkpoint-verification`と兼任せず、別reviewer identity・別eventを作る。`host_ledger`では別receiptも作成し、`session_evidence`ではreceiptを生成・要求しない。
+
 ## Conformance
 
 - implementation eventのbase/head/current revision、changed paths、dirty/untracked/generatedの範囲を固定する。
@@ -15,6 +23,7 @@
 - test passと仕様適合を分け、Task外のpublic contract、migration、secret、隔離境界の変更を監査する。
 - 古いverification、実装者の自己申告、coverage率だけをpass根拠にしない。
 - raw verificationはOS一時領域のregular fileだけを対象にし、owner/mode/symlink、session/repository/cwd/revision/argv/exit/digest、実装base/head ancestryとchanged paths/blob不変性を再検査する。
+- checkpoint attestationを実装の完了根拠へ昇格させず、current implementation eventとfresh verification evidenceのないcompletionを拒否する。
 
 ## Finding routing
 

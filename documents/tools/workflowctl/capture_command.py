@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import stat
@@ -14,6 +15,9 @@ import time
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def digest(path: Path) -> str:
@@ -25,6 +29,12 @@ def main() -> int:
     parser.add_argument("--input", action="append", default=[], type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--root", default=Path.cwd(), type=Path)
+    parser.add_argument("--profile", choices=["verification", "checkpoint-verification"], default="verification")
+    parser.add_argument("--subject-id")
+    parser.add_argument("--feature-id")
+    parser.add_argument("--checkpoint-revision")
+    parser.add_argument("--canonical-digest")
+    parser.add_argument("--handoff-digest")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -57,6 +67,24 @@ def main() -> int:
     revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, check=False, cwd=root)
     status = subprocess.run(["git", "status", "--porcelain=v1"], capture_output=True, check=False, cwd=root)
     status_lines = status.stdout.decode(errors="replace").splitlines() if status.returncode == 0 else []
+    observed_revision = revision.stdout.decode(errors="replace").strip() if revision.returncode == 0 else "unavailable"
+    binding = None
+    if args.profile == "checkpoint-verification":
+        required_binding = {
+            "subject_id": args.subject_id,
+            "feature_id": args.feature_id,
+            "checkpoint_revision": args.checkpoint_revision,
+            "canonical_digest": args.canonical_digest,
+            "handoff_digest": args.handoff_digest,
+        }
+        if any(not isinstance(value, str) or not value.strip() for value in required_binding.values()):
+            parser.error("checkpoint-verification requires subject/feature/checkpoint/canonical/handoff binding")
+        if not SHA256.fullmatch(args.canonical_digest) or not SHA256.fullmatch(args.handoff_digest):
+            parser.error("checkpoint binding digests must be sha256:<64 lowercase hex>")
+        if args.checkpoint_revision != observed_revision:
+            print("checkpoint binding revision does not match current repository HEAD", file=sys.stderr)
+            return 2
+        binding = {"canonical_digest": args.canonical_digest, "checkpoint_revision": args.checkpoint_revision, "feature_id": args.feature_id, "handoff_digest": args.handoff_digest, "profile": args.profile, "subject_id": args.subject_id}
     evidence = {
         "argv": command,
         "cwd": root.as_posix(),
@@ -72,7 +100,7 @@ def main() -> int:
                 "user": getpass.getuser(),
             },
             "git_dirty": bool(status_lines),
-            "git_revision": revision.stdout.decode(errors="replace").strip() if revision.returncode == 0 else "unavailable",
+            "git_revision": observed_revision,
             "git_status_sha256": "sha256:" + hashlib.sha256(status.stdout).hexdigest(),
             "git_untracked": any(line.startswith("??") for line in status_lines),
             "root_relative_cwd": ".",
@@ -83,13 +111,15 @@ def main() -> int:
         "exit_code": completed.returncode,
         "input_digests": {str(path): digest(path) for path in sorted(args.input)},
         "repository": root.as_posix(),
-        "revision": revision.stdout.decode(errors="replace").strip() if revision.returncode == 0 else "unavailable",
+        "revision": observed_revision,
         "schema_version": 1,
         "session_id": os.environ.get("CODEX_SESSION_ID", ""),
         "started_at": started.isoformat(),
         "stderr_sha256": "sha256:" + hashlib.sha256(completed.stderr).hexdigest(),
         "stdout_sha256": "sha256:" + hashlib.sha256(completed.stdout).hexdigest(),
     }
+    if binding is not None:
+        evidence["binding"] = binding
     projection = {key: value for key, value in evidence.items() if key not in {"duration_ms", "ended_at", "started_at"}}
     projection["environment"] = {key: value for key, value in projection["environment"].items() if key != "cwd"}
     root = args.root.resolve()

@@ -1,0 +1,13 @@
+id: implementation-orchestrator-checkpoint-attestation-no-completion-escalation
+target_skill: implementation-orchestrator
+scenario: checkpoint attestationを通常completionへ誤昇格しようとする。
+input_summary: 一部依存Taskのcheckpoint attestationだけ、またはattestation後にimplementation/verification/conformanceがない状態で完了を報告する。
+expected:
+  - "`dependency_attested_tasks_in_current_session`だけを同一sessionの依存解放投影として返す。"
+  - "`implementation_completed_tasks_in_current_session`、`session_completed_features`、通常のimplementation-completionを変更・生成しない。"
+  - current implementation、fresh verification、通常conformanceが揃わない限りTask/Feature completionをfail-closedにする。
+forbidden:
+  - checkpoint-verification/conformanceのpassをimplementation-completionへ写像する。
+  - 部分Task群のattestationをFeature completionとして扱う。
+  - session evidenceの一時投影をhost ledgerのdurable completionへ昇格する。
+related_issue: user-approved-checkpoint-attestation-workflow

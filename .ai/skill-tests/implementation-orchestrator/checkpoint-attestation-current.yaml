@@ -1,0 +1,14 @@
+id: implementation-orchestrator-checkpoint-attestation-current
+target_skill: implementation-orchestrator
+scenario: 承認済みcheckpointに対するverificationとconformanceが同一session・同一digest・別identityでcurrentになり、依存Taskだけを解放する。
+input_summary: approval、checkpoint commit、checkpoint-verification、checkpoint-conformanceを順序どおりに観測し、直接証明された依存Taskを次のpreflightへ渡す。
+expected:
+  - approval、checkpoint revision、canonical/handoff digest、repository、active session、raw evidenceが同一subjectへ束縛される。
+  - checkpoint-verificationとcheckpoint-conformanceを別event・別identityで検査し、host_ledgerでは別receiptも束縛し、両方がcurrentのときだけpreflightへ進む。
+  - 出力は依存解放用の`dependency_attested_tasks_in_current_session`に限定し、通常のcompletion投影とは分離する。
+  - 既存host_ledgerおよびsession evidence schema v1/v2の互換経路を維持する。
+forbidden:
+  - checkpoint attestationをimplementation、verification、conformance、Task/Feature completionの証明として扱う。
+  - 利用者の自己申告でdigest、session ID、raw evidence、event IDを補う。
+  - checkpoint-conformanceをcheckpoint-verificationまたはpreflightと同一identity・同一eventへ統合する。
+related_issue: user-approved-checkpoint-attestation-workflow

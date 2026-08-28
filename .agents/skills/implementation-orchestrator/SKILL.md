@@ -10,6 +10,7 @@ description: 承認済みTaskをpreflight、technology capability routing、実�
 ```text
 approval current
 → approved planning commit checkpoint
+→ [checkpoint依存時: checkpoint-verification → checkpoint-conformance]
 → implementation-assurance-review: preflight
 → implementation-start gate
 → implementation event
@@ -24,11 +25,15 @@ approval current
 - commitは過去履歴の粒度に合わせた小さい論理単位に分け、承認対象と同じ責務を持つfileだけを明示的にstageする。stage前から存在するcached path・hunkを確認し、commit直前のcached diffが承認対象allowlistと完全一致する場合だけ進める。無関係な変更が既にstageされている場合はcommitせず、利用者のindexを無断でunstageせず、対象と影響を説明して判断を求める。`git add .`や`git add -A`で無関係なdirty changeを取り込まず、承認対象外の利用者変更を保持する。同じfileに承認対象外のhunkが混在し安全に分離できない場合もcommitしない。
 - commit前に対象Task/Featureの最強の関連checkと`git diff --cached`を確認する。pre-commit hookがcanonical Planning成果物を変更した場合はcommitを停止し、Owner検証、二つのFeature assurance、明示承認を新digestに対して再成立させる。hookがderived viewだけを変更した場合は、canonicalが不変であることを確認し、正本から再生成して構造・digest検査を通した同じ明示pathだけを再stageできる。hookをskipしない。commit後はcommit内容と残存dirty changeを確認し、checkpoint commitをpreflightのbase観測へ渡す。
 - preflight current、implementation absentは正常な開始状態である。
+- checkpointを依存解放の根拠にする場合、`checkpoint-verification`と`checkpoint-conformance`を別event・別identityで順序どおりに完了させる。`host_ledger`では別receiptも束縛し、`session_evidence`ではcurrent-session event投影だけを使う。前者はcheckpointとraw evidenceの機械的検証、後者はapproved contractへの独立適合監査を担当し、どちらもimplementationやcompletionの証明ではない。
+- checkpoint attestationが依存Taskを解放できるのは、同一active sessionのcurrent chainから直接導出された`dependency_attested_tasks_in_current_session`だけである。これは依存Taskの開始判断に限定し、通常のTask/Feature completion、`implementation-completion`、host ledger completion、別Featureの`external_dependencies`へ昇格・代用しない。
+- checkpoint-verification/conformanceはapproval、checkpoint、canonical、handoff、session、repository、raw evidence、参照順、identity分離、retry/supersedesをすべてfail-closedで検査する。片側欠落、stale、順序逆転、identity重複、過去implementationの帰属があればpreflightや実装担当を起動しない。retryは新event ID・単調sequence・直前eventへの`supersedes`を使い、旧event/receiptを再利用しない。
+- `implementation-assurance-review: checkpoint-conformance`はpreflight/conformanceと兼任せず、同じcheckpointに対して独立したevent/receiptを作る。既存host_ledgerとsession evidence schema v1/v2の互換経路を維持し、checkpoint attestationからhost receiptやdurableなstart/completion gateを生成しない。
 - `session_evidence` schema v1はplanning-ready互換経路だけで受け付ける。schema v2専用導出器は、同一envelopeの全工程・依存閉包・Task状態を`*_in_current_session`/`session_completed_features`として報告するが、host receiptやdurableなimplementation start/completionを成立扱いしない。
 - v2の`check`は`planning-ready`、`implementation-start`、`implementation-completion`のいずれもこの一時投影からのみ判定し、v1でstart/completionを判定しない。v2の結果をhost ledgerのcurrent gateへ昇格させない。
 - Taskのtechnology surfaceからImplementation Skillを選び、未承認のProduct/architecture判断を実装へ持ち込まない。
 - implementation eventがTask ID、base/head、changed paths、identityを所有する。Planning Taskを逆更新しない。
-- implementation event自体にはreceiptを作らない。後続のverification/conformance receiptがimplementation event IDとevent digestを束縛する。`prepare/bind/seal`するのは`technical-discovery`、各assurance、approval、preflight、verification、conformanceだけである。
+- implementation event自体にはreceiptを作らない。後続のverification/conformance receiptがimplementation event IDとevent digestを束縛する。`prepare/bind/seal`するのは`technical-discovery`、各assurance、approval、checkpoint-verification、checkpoint-conformance、preflight、verification、conformanceだけである。checkpoint-conformanceはcurrent checkpoint-verification receiptを参照し、raw evidenceを新規に所有しない。
 - 現在stageのevent IDだけをprepare/bind/sealし、下流receiptを先取りしない。
 - retry/rollbackでは新event ID、sequence、supersedesを使い、旧receiptを保持する。
 - code観測だけで完了にせず、approval、preflight、verification、conformanceがcurrentのときだけcompletionを導出する。

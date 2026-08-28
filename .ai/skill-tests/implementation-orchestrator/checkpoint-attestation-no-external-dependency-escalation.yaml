@@ -1,0 +1,13 @@
+id: implementation-orchestrator-checkpoint-attestation-no-external-dependency-escalation
+target_skill: implementation-orchestrator
+scenario: checkpoint attestationを別Featureのexternal dependency充足へ誤昇格しようとする。
+input_summary: 参照先Featureの一部Taskだけがcurrent-session attestedで、参照先Featureの通常completionは未成立である。
+expected:
+  - external dependencyは宣言されたgateのcurrent completionからScriptで導出し、checkpoint attestationから直接導出しない。
+  - 参照先Featureの全Taskが通常のimplementation、verification、conformanceを完了するまで依存Taskを開始可能にしない。
+  - attestation投影とFeature completionを別の状態として報告する。
+forbidden:
+  - "`dependency_attested_tasks_in_current_session`をexternal_dependenciesのimplementation-completionへコピーする。"
+  - 会話上の「依存は確認済み」という申告だけでFeature間依存を解除する。
+  - 部分Feature、過去session、historical implementationをcurrent external dependencyとして採用する。
+related_issue: user-approved-checkpoint-attestation-workflow

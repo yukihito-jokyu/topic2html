@@ -1,5 +1,9 @@
 # Skill Tests Changelog
 
+## 2026-08-29
+
+- `implementation-orchestrator` / `implementation-assurance-review`: checkpoint依存attestationのverificationとconformanceを通常の実装completionへ混ぜず、依存解放専用の`dependency_attested_tasks_in_current_session`として扱う契約を追加した。Root Causeはcheckpointの成立検証、独立した適合監査、依存解放、completion・Feature間依存の境界が明文化されておらず、片側欠落や過去証跡の再利用を誤って成功扱いし得たこと。checkpoint、approval、canonical、handoff、session、repository、raw、identity、order、retryをfail-closedに検査し、新profile `checkpoint-conformance`、正常・片側欠落・順序・identity・retry・stale/raw・誤completion・external dependencyの回帰シナリオを追加した。既存host ledgerとsession evidence v1/v2互換は維持する。
+
 ## 2026-08-28
 
 - `implementation-orchestrator`: session_evidence v2の導出器追加後、exit条件に同一sessionの正常完了と失効・replay反対系の回帰シナリオが不足していた。Root Causeはcurrent-session-only projection、依存順、Git/raw/canonical/handoff/checkpoint束付け、durable host receiptとの非同一性を一つのシナリオで検査していなかったこと。実Git・raw evidence・依存Featureを含む正常系と、session終了・replay・各digest/evidence変更時のfail-closed反対系を追加した。

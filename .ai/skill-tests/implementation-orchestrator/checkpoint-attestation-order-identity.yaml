@@ -1,0 +1,13 @@
+id: implementation-orchestrator-checkpoint-attestation-order-identity
+target_skill: implementation-orchestrator
+scenario: checkpoint attestationの参照順またはidentity分離が壊れている。
+input_summary: checkpoint-conformanceがcheckpoint-verificationより前に置かれる、またはverification・conformance・preflightのidentityが重複する。
+expected:
+  - "`approval → checkpoint-verification → checkpoint-conformance → preflight`のworkflow orderを機械的に検査する。"
+  - checkpoint-verification、checkpoint-conformance、preflight、実装者を相互に異なるidentityへ割り当てる。
+  - 違反時はfail-closedでpreflightと実装を起動せず、identity/order findingを本来のOwnerへrouteする。
+forbidden:
+  - event配列を並べ替えるだけで後続参照の逆順を有効化する。
+  - 同一agentの自己reviewや、実装者によるcheckpoint-conformanceを許可する。
+  - 会話上の「別担当だった」という説明でidentity衝突を解消する。
+related_issue: user-approved-checkpoint-attestation-workflow

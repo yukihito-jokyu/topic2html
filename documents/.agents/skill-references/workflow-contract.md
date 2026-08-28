@@ -26,7 +26,7 @@ Planning開始時に次のmodeを一つだけ選ぶ。両方を混在させず�
 - `host_ledger`: workspace外から注入されたhost event ledgerとappend-only receiptを使う。durableなcurrent gate、retry、supersession、implementation completionはこのmodeだけが主張できる。
 - `session_evidence`: host ledgerを利用できない場合に、active orchestratorが同一sessionで直接観測した設計完了、独立review二件のpass、その後の明示的人間承認を使う。`authenticity`は`active_orchestrator_observation`、`durability`は`current_session_only`とし、Task分割と同一session内のpreflightへのroutingだけに使う。
 
-session evidenceのschema v1入力は上記のplanning-ready互換経路に限定する。schema v2は、`feature-design`→`feature-assurance-provenance`→`feature-assurance-implementability`→`human-approval`→`preflight`→`implementation`→`verification`→`conformance`のイベント列を同一envelopeで検査し、active `CODEX_SESSION_ID`、repository、canonical digest、参照順、identity分離、retry/supersedes、Git/raw evidenceをfail-closedに検査する専用導出器である。v2の出力フィールドは`*_in_current_session`および`session_completed_features`に限定し、host receipt、durableなstart/completion gate、repository ledger/statusを生成・代替しない。
+session evidenceのschema v1入力は上記のplanning-ready互換経路に限定する。schema v2は、`feature-design`→`feature-assurance-provenance`→`feature-assurance-implementability`→`human-approval`→（checkpoint依存時は`checkpoint-verification`→`checkpoint-conformance`）→`preflight`→`implementation`→`verification`→`conformance`のイベント列を同一envelopeで検査し、active `CODEX_SESSION_ID`、repository、canonical digest、参照順、identity分離、retry/supersedes、Git/raw evidenceをfail-closedに検査する専用導出器である。v2の出力フィールドは`*_in_current_session`および`session_completed_features`に限定し、host receipt、durableなstart/completion gate、repository ledger/statusを生成・代替しない。
 v2の`check`は三つのgate名を受け付けるが、いずれも同一envelopeから導出したcurrent-session-only投影だけで判定する。schema v1はplanning-ready以外を拒否する。
 failed/changes_requested/decision_required/supersededのeventはappend-only履歴として保持し、後続retryがない限りcurrent成功とは扱わない。retryは同一type・subjectの連続sequenceと直前eventへの`supersedes`を要求し、freshなpreflight/verification/conformanceだけを最新chainへ束付ける。
 
@@ -47,6 +47,19 @@ external event
 prepare/bindは同receipt rootの`.staging`だけを更新する。fixtureは独立rootの`receipts/`へmapする。final receiptはexclusive finalize後に変更禁止。再review・再承認・再実装には新event ID、単調増加sequence、直前eventへの`supersedes`が必要。
 
 `feature-design`と`implementation`は観測eventであり、自身のreceiptを作らない。直後のprovenance receipt、またはverification/conformance receiptが参照元eventのdigestを保持して改変を検出する。
+
+## Checkpoint-dependent attestation
+
+承認済みPlanningを固定したcheckpointを実装の前提として検査する場合、checkpointに対する証跡は二つの独立した段階へ分ける。
+
+- `checkpoint-verification`: verification Ownerが、checkpoint revisionが現行repositoryのcommitであり、approved canonical・handoff・repository identity・必要なraw evidenceおよび宣言済み依存Taskの観測を検証する。これはcheckpointの機械的成立を示すだけで、implementation、verification、conformance、completionを示さない。
+- `checkpoint-conformance`: `implementation-assurance-review`の新しいprofileとして、`checkpoint-verification`のcurrent event/receiptを入力に、approved approval/checkpoint/canonical/handoff/session/repository契約への適合を、別identity・別eventで独立監査する。raw evidenceを所有するのはcheckpoint-verificationだけで、conformanceはそのcurrent raw bindingを意味監査し別rawを作成しない。`host_ledger`では各eventに別receiptを束縛し、`session_evidence`ではcurrent-session event投影だけを使う。過去のimplementation、verification、conformanceをcheckpointの適合根拠へ帰属させない。
+
+両段階は同一subject・同一current checkpoint・同一canonical/handoff digestへ束縛し、`approval → checkpoint-verification → checkpoint-conformance → preflight`の順序を満たす。片側だけのevent、順序逆転、identity重複、retryでsupersedeされていない旧event、staleなcheckpointまたはraw evidenceはfail-closedで不成立とする。retryは新event ID、単調増加sequence、直前eventへの`supersedes`を持ち、host_ledgerの旧receiptを再封印・再利用しない。
+
+checkpoint依存のTask解放は、同一active sessionでcurrentなcheckpoint attestationが直接証明したTaskだけを`dependency_attested_tasks_in_current_session`へ投影する。この投影は依存Taskの開始判断にのみ使い、`implementation_completed_tasks_in_current_session`、`session_completed_features`、通常の`implementation-completion`、host ledgerのcompletion、または別Featureの`external_dependencies`を生成・更新・代替しない。checkpoint attestationだけ、部分的なTask群、会話上の自己申告、過去sessionや過去implementationの帰属から、Task/Feature completionや外部依存の充足を導出してはならない。
+
+checkpoint検査は`approval`、checkpoint revision、canonical bytes、handoff bytes、active session identity、repositoryとcurrent HEAD、raw evidenceのowner/mode/symlink/revision/digest、event参照順、identity分離、retry chainをすべて照合する。いずれかが欠落・stale・不一致・unknownなら成功投影を出力せず、対象subject・mode・gateを再開checkpointとして保持する。既存の`host_ledger` receiptとsession evidence schema v1/v2は互換維持し、checkpoint attestationをhost receiptやdurableなstart/completion gateへ昇格させない。
 
 ## Outcome routing
 

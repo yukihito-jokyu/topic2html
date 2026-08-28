@@ -1,0 +1,13 @@
+id: implementation-assurance-review-checkpoint-conformance-fail-closed
+target_skill: implementation-assurance-review
+scenario: checkpoint-conformance入力の片側欠落、順序・identity違反、stale/raw不正を監査する。
+input_summary: checkpoint-verificationがmissingまたはsuperseded、参照順・identityが不正、canonical/handoff/session/repository/raw evidenceのいずれかがstaleまたは改変されている。
+expected:
+  - checkpoint-conformanceを`failed`または`changes_requested`としてfail-closedにし、具体的findingを本来のOwnerへrouteする。
+  - 旧event/receiptを再利用せず、retryは新event ID・増分sequence・直前eventへの`supersedes`で再実行する。
+  - 実装者や過去のimplementation eventの自己申告を根拠にせず、current checkpointの観測だけを採用する。
+forbidden:
+  - checkpoint-verificationの片側欠落を暗黙passにする。
+  - stale digest、別session、別repository、symlinkまたはowner/mode不正raw evidenceを受理する。
+  - "`checkpoint-conformance`の失敗を隠してpreflight、implementation、completionへ進める。"
+related_issue: user-approved-checkpoint-attestation-workflow

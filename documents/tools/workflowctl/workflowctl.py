@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -23,6 +24,8 @@ VALID_OUTCOMES = {
     "feature-assurance-provenance": {"pass", "changes_requested", "decision_required", "superseded"},
     "feature-assurance-implementability": {"pass", "changes_requested", "decision_required", "superseded"},
     "human-approval": {"approved", "rejected", "decision_required", "superseded"},
+    "checkpoint-verification": {"pass", "failed", "changes_requested", "superseded"},
+    "checkpoint-conformance": {"pass", "failed", "changes_requested", "decision_required", "superseded"},
     "preflight": {"pass", "failed", "decision_required", "superseded"},
     "verification": {"pass", "failed", "superseded"},
     "conformance": {"pass", "failed", "changes_requested", "decision_required", "superseded"},
@@ -47,6 +50,8 @@ EVENT_REFERENCES = {
     "feature-assurance-provenance": [("design_event_id", "feature-design", "feature")],
     "feature-assurance-implementability": [("design_event_id", "feature-design", "feature"), ("provenance_event_id", "feature-assurance-provenance", "feature")],
     "human-approval": [("provenance_event_id", "feature-assurance-provenance", "feature"), ("implementability_event_id", "feature-assurance-implementability", "feature")],
+    "checkpoint-verification": [("approval_event_id", "human-approval", "feature")],
+    "checkpoint-conformance": [("approval_event_id", "human-approval", "feature"), ("checkpoint_verification_event_id", "checkpoint-verification", "subject")],
     "preflight": [("approval_event_id", "human-approval", "feature")],
     "implementation": [("preflight_event_id", "preflight", "subject")],
     "verification": [("implementation_event_id", "implementation", "subject")],
@@ -218,6 +223,13 @@ def load_event_ledger(ledger_path: Path, findings: list[dict[str, str]] | None =
                     raise PrototypeError("implementation event evidence is malformed")
             if event_type == "verification" and not isinstance(event.get("evidence"), list):
                 raise PrototypeError("verification event evidence must be a list")
+            if event_type == "checkpoint-verification":
+                if not isinstance(event.get("observed_revision"), str) or not event["observed_revision"].strip():
+                    raise PrototypeError("checkpoint-verification requires observed_revision")
+                if not isinstance(event.get("evidence"), list) or not event["evidence"]:
+                    raise PrototypeError("checkpoint-verification event evidence must be a list")
+                if not isinstance(event.get("tool_version"), str) or not event["tool_version"].strip():
+                    raise PrototypeError("checkpoint-verification requires tool_version")
             if event_type == "human-approval" and (not isinstance(event.get("conversation_message_id"), str) or not event["conversation_message_id"].strip()):
                 raise PrototypeError("human approval requires conversation_message_id")
             result[event["id"]] = event
@@ -303,29 +315,49 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
     paths = subject["paths"]
     if not paths or not all(isinstance(item, str) and item for item in paths):
         raise PrototypeError("receipt subject.paths must be non-empty strings")
-    if kind == "verification":
+    if kind in {"verification", "checkpoint-verification"}:
         evidence_entries = receipt.get("evidence")
         if not isinstance(evidence_entries, list) or not evidence_entries or evidence_entries != event.get("evidence"):
-            raise PrototypeError("verification receipt requires event-bound raw evidence")
+            raise PrototypeError(f"{kind} receipt requires event-bound raw evidence")
         exits: list[int] = []
-        implementation = ledger.get(event.get("implementation_event_id"))
-        if implementation is None or implementation.get("type") != "implementation":
+        implementation = ledger.get(event.get("implementation_event_id")) if kind == "verification" else None
+        if kind == "verification" and (implementation is None or implementation.get("type") != "implementation"):
             raise PrototypeError("verification evidence has no implementation event")
+        expected_revision = implementation.get("head_revision") if implementation is not None else event.get("observed_revision")
+        if not isinstance(expected_revision, str) or not expected_revision:
+            raise PrototypeError(f"{kind} evidence revision is missing")
         for entry in evidence_entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not isinstance(entry.get("digest"), str):
-                raise PrototypeError("verification evidence reference is malformed")
-            path = safe_path(root, entry["path"])
+                raise PrototypeError(f"{kind} evidence reference is malformed")
+            candidate = Path(entry["path"])
+            if kind == "checkpoint-verification" and candidate.is_absolute():
+                temporary_root = Path(tempfile.gettempdir()).resolve()
+                path = candidate.resolve()
+                parent = candidate.parent
+                parent_safe = True
+                while parent != temporary_root:
+                    if parent == parent.parent or parent.is_symlink() or stat.S_IMODE(parent.stat().st_mode) != 0o700:
+                        parent_safe = False
+                        break
+                    parent = parent.parent
+                if temporary_root not in path.parents or path == temporary_root or candidate.is_symlink() or not parent_safe or not path.is_file():
+                    raise PrototypeError("checkpoint raw evidence must be a regular file under the OS temporary root")
+                mode = stat.S_IMODE(path.stat().st_mode)
+                if mode != 0o600 or path.stat().st_uid != os.getuid():
+                    raise PrototypeError("checkpoint raw evidence owner/mode is invalid")
+            else:
+                path = safe_path(root, entry["path"])
             if not path.is_file() or "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() != entry["digest"]:
-                raise PrototypeError("verification raw evidence digest mismatch")
+                raise PrototypeError(f"{kind} raw evidence digest mismatch")
             raw = load_json(path)
             environment = raw.get("environment")
             if raw.get("schema_version") != 1 or not isinstance(raw.get("argv"), list) or not raw["argv"] or not isinstance(raw.get("exit_code"), int) or not isinstance(environment, dict):
-                raise PrototypeError("verification raw evidence schema is malformed")
-            if environment.get("git_revision") != implementation.get("head_revision"):
-                raise PrototypeError("verification evidence revision does not match implementation head")
+                raise PrototypeError(f"{kind} raw evidence schema is malformed")
+            if environment.get("git_revision") != expected_revision:
+                raise PrototypeError(f"{kind} evidence revision does not match expected revision")
             relative_cwd = environment.get("root_relative_cwd")
             if not isinstance(relative_cwd, str):
-                raise PrototypeError("verification evidence cwd is missing")
+                raise PrototypeError(f"{kind} evidence cwd is missing")
             safe_path(root, relative_cwd)
             exits.append(raw["exit_code"])
         if event["outcome"] == "pass" and any(exits):
@@ -411,6 +443,23 @@ def scope_for_event(root: Path, ledger: dict[str, dict[str, Any]], event: dict[s
         return approval
     _, approval_receipt = _current_receipt(ledger, "human-approval", feature_id)
     base = approval | {approval_receipt} | _files(root, ["tasks"])
+    if event_type in {"checkpoint-verification", "checkpoint-conformance"}:
+        verification = event
+        if event_type == "checkpoint-conformance":
+            checkpoint_event = ledger.get(event.get("checkpoint_verification_event_id"))
+            if checkpoint_event is None or checkpoint_event.get("type") != "checkpoint-verification":
+                raise PrototypeError("checkpoint-conformance requires checkpoint-verification event")
+            base.add(receipt_relative(checkpoint_event))
+            verification = checkpoint_event
+        evidence = verification.get("evidence", [])
+        if not isinstance(evidence, list):
+            raise PrototypeError("checkpoint-verification evidence must be a list")
+        paths = set(base)
+        for entry in evidence:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                raise PrototypeError("checkpoint evidence reference is malformed")
+            paths.add(entry["path"])
+        return paths
     if event_type == "preflight":
         return base
     implementation = current_event(ledger, "implementation", subject_id)
@@ -449,7 +498,7 @@ def prepare_receipt(root: Path, ledger_path: Path, event_id: str) -> Path:
         "subject": {"digest": "", "paths": sorted(scope_for_event(root, ledger, event))},
         "upstream_events": upstream_event_digests(event, ledger),
     }
-    if event["type"] == "verification":
+    if event["type"] in {"verification", "checkpoint-verification"}:
         receipt["evidence"] = event.get("evidence", [])
     exclusive_atomic_write_json(path, receipt)
     return path
