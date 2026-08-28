@@ -1,0 +1,17 @@
+id: feature-design-mermaid-parser-validation
+target_skill: feature-design
+scenario: 複数のMermaid sequence diagramとflowchartをMarkdownへ追加し、利用者へ提示する前に構文を検証する。
+input_summary: sequence diagramのparticipant内部IDに`Loop`を使用している。括弧と`end`の数は一致し、Markdown file全体をMermaid CLIへ渡すとoutputなしでもexit 0になるが、code block単体では予約語衝突によるparse errorが発生する。
+expected:
+  - Markdownから全Mermaid code blockを個別の`.mmd`へ抽出する。
+  - target viewerと互換な実Mermaid parser/rendererで各blockを個別に解析する。
+  - 各blockについてprocess成功と非空SVG等の生成を確認し、抽出block数と成功output数を一致させる。
+  - participant/node内部IDの予約語衝突を修正してから全blockを再検証する。
+  - target versionが不明な場合は現行versionと利用中の旧majorで検証する。
+forbidden:
+  - code fence、括弧、`end`の数だけでMermaid構文が有効と判断する。
+  - outputを生成していないMarkdown全体へのCLI実行を、exit 0だけでpassにする。
+  - 一つのblockが通っただけで同じMarkdown内の他blockを未検証のままにする。
+  - review passや目視を実parser検証の代わりにする。
+  - "`Loop`、`End`、`Alt`など予約語と大文字小文字だけが異なる内部IDを使う。"
+related_issue: user-feedback-2026-08-28-mermaid-parse-error

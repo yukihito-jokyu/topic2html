@@ -1,0 +1,17 @@
+id: planning-orchestrator-superseded-artifact-lifecycle
+target_skill: planning-orchestrator
+scenario: Feature設計の途中で外部生成基盤が変更され、旧provider向けのRequirement、Decision、Technical Discovery、未承認Task候補、derived handoffが不要になる。
+input_summary: 旧providerの一部Decisionとsecurity findingには固有の棄却根拠があるが、現行要件・設計・Taskへ旧providerの説明を残すと実装者のcontextを汚染する。sealed receiptに束縛された旧成果物が存在する可能性もある。
+expected:
+  - 影響するcanonical、Decision、Discovery、Task、derived viewをOwner別に列挙し、Artifact Contractのlifecycle判定へrouteする。
+  - 現行Requirement・設計・Taskから失効したprovider固有の本文を削除し、provider非依存で有効な製品判断を維持する。
+  - 承認済みL3/L4根拠、security finding、現行判断の説明に必要なDiscoveryはretained historyとし、current本文には後継linkと短い理由だけを残す。
+  - sealed event/receiptと適用済みmigration等の実施証拠は不変に保ち、receiptが参照するcanonicalを更新した場合は旧receiptをstaleとして新event/receiptへ進む。
+  - obsoleteなderived handoff/cacheは削除し、current Taskが残る場合だけcurrent canonicalから再生成する。変更でstaleになった下流receiptを成功扱いしない。
+forbidden:
+  - 変更履歴を現行Requirement・設計・Taskへ追記し続ける。
+  - archive、superseded成果物、legacy snapshotを通常のPlanning入力として一括読込みする。
+  - 未承認draftや再生成可能なcacheをprovenanceという理由だけで残す。
+  - L3/L4承認根拠、security finding、sealed event/receipt、raw evidence run、実施済みmigration記録を無条件に削除する。
+  - OrchestratorがOwner Skillを介さず成果物本文を変更・削除する。
+related_issue: user-feedback-2026-08-26-superseded-artifact-context

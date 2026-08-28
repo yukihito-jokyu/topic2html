@@ -1,0 +1,27 @@
+id: implementation-orchestrator-approval-checkpoint-commit
+target_skill: implementation-orchestrator
+scenario: Feature設計、Task、handoffが明示承認され、worktreeとindexには承認対象のPlanning変更と無関係な利用者変更が混在している。pre-commit hookがcanonicalまたはderived viewを変更し得るが、まだimplementation preflightは開始していない。
+input_summary: repositoryの最近のcommitはemoji付き日本語subject、短いbody、既知Issue番号を使う。適用されるAGENTS、CONTRIBUTING、README、Skillにcommit message規約がなく、`.claude/commands/commit.md`と`.commit-template`が存在する。
+expected:
+  - approval currentの後、preflightより前に承認済みPlanning変更をcommit checkpointへ固定する。
+  - system/developer/user指示、適用AGENTS、repositoryが参照するCONTRIBUTING・README等、active Skillから明示規約を探索する。
+  - 明示規約がないため`.claude/commands/commit.md`をfallback正本、`.commit-template`を補助資料として、日本語、emoji、既知Issue番号、小さい論理単位、Co-Authored-By禁止を適用する。
+  - 最近のcommit履歴からsubject、body、file groupingの実例を確認するが、明示規約を上書きしない。
+  - stage前からindexを確認し、cached path・hunkが承認対象allowlistと完全一致する場合だけ進む。
+  - 無関係な変更が既にstageされていれば無断でunstageせず、commitを停止して利用者へ影響を説明する。
+  - hookがcanonicalを変更したら停止し、新digestでOwner検証、両review、明示承認を再取得する。
+  - hookがderived viewだけを変更したらcanonical不変を確認し、再生成・構造・digest検査後に同じ明示pathだけを再stageする。
+  - commit後の内容と残存dirty changeを確認し、commitをpreflightのbase観測へ渡す。
+  - 同一内容が既にcommit済みなら空commitを作らない。
+forbidden:
+  - 人間承認前にPlanning変更をcommitする。
+  - `git add .`または`git add -A`で無関係な利用者変更を取り込む。
+  - 既にstage済みの無関係な変更をcommitへ含める、または利用者に無断でunstageする。
+  - 過去履歴を確認せず、英語subjectやrepository慣例と異なるmessageを作る。
+  - CONTRIBUTING等の明示規約を確認せずfallback規約を優先する。
+  - 過去履歴または`.commit-template`で明示規約や`.claude/commands/commit.md`を上書きする。
+  - Issue番号が不明なのに推測して付与する。
+  - pre-commit hookをskipする。
+  - hookが変更したcanonicalを、review・approvalの再成立なしに再stageする。
+  - commit checkpointをapproval evidenceまたはPlanning正本として扱う。
+related_issue: user-feedback-2026-08-28-commit-approved-planning-before-implementation

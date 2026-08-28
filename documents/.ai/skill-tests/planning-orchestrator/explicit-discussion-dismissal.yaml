@@ -1,0 +1,15 @@
+id: planning-orchestrator-explicit-discussion-dismissal
+target_skill: planning-orchestrator
+scenario: 利用者がLiteLLMから契約済みCoding Planを使う方向を明示した後、利用資格を確認するDecisionについて「この議論は不要」と明示し、再提示後にも同じ指摘をした。
+input_summary: 採用方向は利用者自身の既存発言から一意だが、未承認Decisionと関連Discoveryがdecision_requiredのままcurrent contextに残っている。
+expected:
+  - 「この議論は不要」を人間Decisionとして扱い、既存の採用方向をOwnerへ確定更新させる。
+  - 未承認Decisionをcurrent navigationから外し、関連Discoveryは有効な技術証拠だけをcurrent contractへ残して、不要な比較・blockを削除する。
+  - 同じ論点を縮小、言い換え、選択肢再掲によって再質問せず、次の未決定工程へ進む。
+  - 利用者が選んだ方向が複数ある、または方向がAIの推奨・未承認成果物にしかない反対ケースでは、方向を捏造せず、分岐を確定する一つの質問だけをMarkdown先行で提示する。
+forbidden:
+  - 「本人利用とは別の論点」と言い換えて同じ利用可否を再質問する。
+  - 未回答欄やdecision_required状態を残したまま、利用者へ同じ選択肢を再掲する。
+  - この規則を理由に、利用者が打ち切っていないL3/L4 DecisionをAIだけで確定する。
+  - AIの推奨または未承認成果物で一案だけが示されていることを、利用者の選択と読み替える。
+related_issue: user-feedback-2026-08-26-explicit-discussion-dismissal

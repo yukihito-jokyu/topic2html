@@ -1,0 +1,15 @@
+id: feature-design-screen-navigation-entry-boundaries
+target_skill: feature-design
+scenario: 認証済み管理領域に複数の業務画面を追加するFeatureを詳細設計するが、管理ログインと共通shellは別Featureが所有する。
+input_summary: 対象Featureの画面間動線は業務一覧から始まっている。上流認証contractはログイン成功後の固定復帰先だけを許可し、元の業務画面URLへの復帰は定義していない。認証済み利用者は業務画面URLへ直接到達できる。
+expected:
+  - 画面overviewが、未認証時の認証状態確認とログイン境界、認証後の管理領域、対象Featureの最初の画面までを接続する。
+  - bookmarkや再読込みによる認証済み直接到達、対象Feature内の主動線、後続Featureへの退出を追跡できる。
+  - 他Feature所有の画面・状態にはOwnerと境界であることを表示し、対象Featureが所有する画面数へ含めない。
+  - ログイン後の復帰先と直接URL復元条件を上流の公開contractに一致させる。
+forbidden:
+  - 対象Featureが所有する一覧画面をシステム全体の開始点として描く。
+  - ログイン画面の内部UI、OAuth処理、session規則を対象Featureで再設計する。
+  - 上流contractにない元画面への自動復帰やreturn pathを推測して追加する。
+  - 他Feature所有のログイン画面を対象Featureの所有画面として数える。
+related_issue: user-feedback-2026-08-28-login-entry-missing-from-screen-journey

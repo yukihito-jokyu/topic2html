@@ -1,0 +1,17 @@
+id: feature-design-sequence-flow-mermaid-canonical
+target_skill: feature-design
+scenario: 複数画面、公開HTTP、非同期worker、外部service、内部portを持つFeatureについてsequenceとflowを設計する。
+input_summary: 相互作用と分岐は高認知負荷だが、利用者はsequence diagramとflowchartをMarkdownのMermaidで保守・レビューできることを要求している。
+expected:
+  - sequence diagramをOwnerが所有するcanonical Markdown内のMermaid sequenceDiagramで記述する。
+  - flowchartをOwnerが所有するcanonical Markdown内のMermaid flowchartで記述する。
+  - Mermaidのparticipant、node、分岐をcanonical operation、state、interface IDへ接続する。
+  - 採用済みlayerがある場合は各layerを明示し、表示labelだけで役割を理解できるようにする。
+  - 高認知負荷のdiscussion HTMLを画面比較などへ併用しても、sequence diagramとflowchartは複製せずcanonical Markdownへlinkする。
+forbidden:
+  - sequence diagramまたはflowchartを手書きHTMLだけで提供する。
+  - sequence diagramまたはflowchartを画像やASCII artだけで提供する。
+  - discussion HTMLを図の正本または唯一の参照先にする。
+  - Mermaidへfile path、symbol、framework APIを固定する。
+  - Feature IDやoperation IDだけをparticipantまたはnode labelにする。
+related_issue: user-feedback-2026-08-28-sequence-flow-mermaid

@@ -1,0 +1,14 @@
+id: feature-design-screen-design-cognitive-load
+target_skill: feature-design
+scenario: 複数画面、responsive配置、非同期状態、terminal状態ごとの異なる操作を持つ管理UIを詳細設計する。
+input_summary: 画面contractはMarkdownへ保存する必要があるが、主要領域、情報階層、操作、状態差を文章だけで列挙すると全体像の把握に全文の順読が必要になる。
+expected:
+  - 詳細文より前に、画面間の関係と各画面の情報階層・主要領域・主操作を把握できるcompact overviewを置く。
+  - 空間構成にはwireframe、反復mappingにはtable、遷移にはflowまたはstate viewを選び、状態で変わる操作を視覚的に区別する。
+  - overviewをscreen/state/operation IDまたは詳細見出しへ接続し、canonical contract本文を図へ複製しない。
+  - error、accessibility、responsive等の詳細contractはoverview後に整理し、visualだけで代替しない。
+forbidden:
+  - 長い文章、箇条書き、巨大な一表だけを画面設計の第一表示にする。
+  - 装飾目的の図、根拠のないpixel-perfect指定、実装componentやframework APIをwireframeへ固定する。
+  - 単純な一領域画面にも理由なく図を強制する。
+related_issue: user-feedback-2026-08-26-screen-design-cognitive-load

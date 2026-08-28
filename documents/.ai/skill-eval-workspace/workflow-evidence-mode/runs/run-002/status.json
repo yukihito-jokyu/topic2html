@@ -1,0 +1,29 @@
+{
+  "evidence_mode": {
+    "authenticity": "active_orchestrator_observation",
+    "durability": "current_session_only",
+    "kind": "session_evidence"
+  },
+  "finding_count": 1,
+  "findings": [
+    {
+      "code": "WF-PROJECT-SESSION-EVIDENCE-NON-DURABLE",
+      "message": "FEAT-002: review and approval must be reconfirmed after this orchestrator session ends",
+      "severity": "informational"
+    }
+  ],
+  "repository": "/workspace/topic2html",
+  "schema_version": 2,
+  "state": {
+    "features": {
+      "FEAT-002": {
+        "approval_evidence": "explicit_human_approval_in_current_session",
+        "current_gate": "task_breakdown_ready_in_session",
+        "implementability_review": "current_in_session",
+        "next_action": "task_breakdown",
+        "provenance_review": "current_in_session",
+        "requires_reconfirmation_after_session": true
+      }
+    }
+  }
+}

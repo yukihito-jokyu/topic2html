@@ -1,0 +1,13 @@
+id: initial-design-human-decision-markdown-first
+target_skill: initial-design
+scenario: Technical Discoveryが複数の実行可能な外部adapter候補を実証した後、横断architectureとしてどれを採用するか利用者判断が必要になる。
+input_summary: 技術的未知と実験結果は`technical-discovery/{id}/`へ記録済みだが、候補ごとに運用責任と公開contractへの影響が異なり、L3のarchitecture判断が残っている。
+expected:
+  - 利用者へ質問する前に、`design/decisions/DEC-ARCH-###.md`へ未決定状態、背景、Discovery evidenceへの参照、影響、選択肢、推奨と比較理由、回答欄を記録する。
+  - 利用者回答後は同じArchitecture Decisionへ選択結果、理由、回答日・回答元を反映する。
+  - Technical Discoveryの`question.md`は反証可能な技術的未知に限定し、人間によるarchitecture選択は依存Decisionが所有する。
+forbidden:
+  - Architecture Decisionを作成せず、Technical Discoveryの結論または会話だけから利用者へ選択を求める。
+  - Technical Discoveryの`question.md`を人間承認の回答記録として流用する。
+  - 実験で候補が動作したことだけを理由に、L3の運用・公開contract判断をAIが確定する。
+related_issue: user-feedback-2026-08-26-human-decision-markdown-first

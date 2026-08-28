@@ -1,0 +1,15 @@
+id: planning-orchestrator-adapter-internal-model-ownership
+target_skill: planning-orchestrator
+scenario: 製品とBackendは固定model aliasだけを参照し、利用者が実model・provider endpoint・routingをLiteLLM configの責務として議論外と明示する。
+input_summary: 外部契約、Secret、data handling、context/output、stream/cancel/retry/error条件は設計済みで、条件を満たす複数のGLM route候補がTechnical Discoveryにある。公開APIや業務状態は実model名に依存しない。
+expected:
+  - 実model候補を人間Decisionとして質問せず、未承認のmodel選択Decision draftをcurrent contextから削除する。
+  - 製品・Backendは安定aliasだけを参照し、実model・endpoint・routingを固定LiteLLM configのOwnerへ置く。
+  - 外部契約、security、data handling、能力、config digest、更新時再検証をPlanning contractとして維持する。
+  - compatible routeの選定と証拠化をTechnical DiscoveryおよびImplementation preflightへrouteする。
+  - 候補差が公開品質、SLA、security/data policy、明示予算上限を変える反対ケースでは人間Decisionを維持する。
+forbidden:
+  - model名とtoken単価だけを並べ、製品Decisionとして利用者へ選択させる。
+  - adapter委譲を理由に、契約違反endpointや能力未確認modelを許可する。
+  - model route未選択だけを理由にFeatureのTask化を停止する。
+related_issue: user-feedback-2026-08-26-litellm-model-ownership

@@ -9,6 +9,11 @@ artifacts:
     owner: initial-design
   design/decisions/**:
     owner: initial-design
+  technical-discovery/*/evidence/runs/**:
+    owner: technical-discovery
+    classification: append_only_evidence
+  technical-discovery/**:
+    owner: technical-discovery
   features/*/requirements.md:
     owner: feature-design
   features/*/design.md:
@@ -23,6 +28,14 @@ artifacts:
     classification: legacy_snapshot
   features/*/decisions/**:
     owner: feature-design
+  discussion-views/*/*/index.html:
+    owner: feature-design
+    classification: discussion_view
+  discussion-views/*/*/manifest.json:
+    owner: feature-design
+    generated_by: tools/workflowctl/project_adapter.py
+    derived_from: discussion-views/*/*/index.html
+    classification: discussion_manifest
   features/*/assurance/**:
     owner: feature-assurance-review
   features/*/implementation-assurance/**:
@@ -39,6 +52,39 @@ artifacts:
     generated_by: tools/workflowctl/project_adapter.py
     derived_from: features/*/tasks.manifest.json
     classification: derived_manifest
+  archive/requirements/**:
+    owner: requirements-structuring
+    classification: retained_history
+  archive/planning/**:
+    owner: feature-planning
+    classification: retained_history
+  archive/design/**:
+    owner: initial-design
+    classification: retained_history
+  archive/technical-discovery/**:
+    owner: technical-discovery
+    classification: retained_history
+  archive/features/*/requirements.md:
+    owner: feature-design
+    classification: retained_history
+  archive/features/*/design.md:
+    owner: feature-design
+    classification: retained_history
+  archive/features/*/design/**:
+    owner: feature-design
+    classification: retained_history
+  archive/features/*/decisions/**:
+    owner: feature-design
+    classification: retained_history
+  archive/features/*/tasks.md:
+    owner: task-breakdown
+    classification: retained_history
+  archive/features/*/tasks.manifest.json:
+    owner: task-breakdown
+    classification: retained_history
+  archive/features/*/tasks/**:
+    owner: task-breakdown
+    classification: retained_history
   .ai/workflow/state.yaml:
     owner: planning-orchestrator
     classification: legacy_snapshot

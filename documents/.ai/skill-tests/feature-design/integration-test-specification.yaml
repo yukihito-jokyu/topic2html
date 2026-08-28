@@ -1,0 +1,25 @@
+id: feature-design-integration-test-specification
+target_skill: feature-design
+scenario: ログイン後の管理画面から非同期処理を開始し、進捗・失敗・再試行・結果を確認するFeatureの結合テストを詳細設計する。
+input_summary: このprojectでは結合テストを画面から行うE2Eと定義する。DB、HTTP、外部adapter、UDSの下位境界検証も別途必要である。
+expected:
+  - 専用の結合テストcanonicalへ安定したE2EシナリオIDと単一結果ID、Browser開始点、画面操作、画面oracleを定義する。
+  - 共通のBrowser開始点と操作列はシナリオへ置き、各画面結果には個別の結果IDと一つの観測可能なpredicateだけを記載する。
+  - 表示内容、操作可否、画面遷移、URL、focus、live region、responsiveの別結果を個別項目へ分割する。
+  - 否定結果は一つの具体的な操作またはphaseへ限定し、集合否定や修飾語に隠れた複数predicateを分割する。
+  - 認証を含む利用者操作をpointer、keyboard、form、link、Browser navigationで行い、製品APIをテストコードから直接呼ばない。
+  - fixture・障害注入harnessと内部spyを補助に限定し、合否を画面から確認する。
+  - DB行、永続件数、公開状態、Browser通信payload、HTTP handler、repository、adapter、UDSの確認は検証戦略の下位境界検証へ分離する。
+  - 各caseに所有Taskを一意に割り当てられる。
+forbidden:
+  - 一つの結果IDへ「成功状態と結果操作を表示する」等の複数結果をまとめる。
+  - 一つの結果IDへ表示確認と画面遷移確認をまとめる。
+  - 「手動再読込み以外の業務操作が表示されない」のように複数操作の不在を一つの結果IDへまとめる。
+  - 「非再試行の失敗状態」のように状態表示と別phaseの不在を一つの結果へ埋め込む。
+  - APIを直接呼んで業務操作、認証、fixture作成、結果確認を行うcaseを結合テストに含める。
+  - API responseだけ、DB行だけ、adapter spyだけをassertして画面確認を省略する。
+  - content/version件数、公開版不変、Browser通信payloadを画面E2Eの結果IDにする。
+  - PostgreSQL、HTTP handler、repository、LiteLLM client、Nu UDSだけのtestを結合テストcaseとして数える。
+  - 実外部課金、provider credential、外部service内部routingを通常の結合テストへ含める。
+  - 秘密情報、生error、未信頼payloadをfixtureやartifactへ保存する。
+related_issue: user-feedback-2026-08-28-integration-tests-must-be-screen-e2e

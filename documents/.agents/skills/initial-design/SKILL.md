@@ -9,6 +9,8 @@ description: Feature横断で変更コストが高い設計基盤だけを確立
 
 `design/{architecture,domain-boundaries,data-ownership,technology-constraints,cross-cutting-concerns}.md`と`design/decisions/**`を所有する。同じruleを複数資料へ書かずID/linkで接続し、Feature固有contractは変更しない。
 
+最初に`../../skill-references/workflow-contract.md`、`artifact-contract.md`、`../../../.ai/workflow/decision-policy.md`を読む。
+
 ## Flow
 
 1. Feature mapから横断境界と高変更コストDecisionだけを抽出する。

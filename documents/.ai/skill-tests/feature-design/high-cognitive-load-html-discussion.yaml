@@ -1,0 +1,17 @@
+id: feature-design-high-cognitive-load-html-discussion
+target_skill: feature-design
+scenario: 複数画面、responsive配置、非同期状態、terminal別操作をまとめて比較する画面設計を利用者と議論する。
+input_summary: Markdownの長い文章や表を順読しなければ画面構成、状態差、選択肢、現在の判断点を把握できず、利用者は高認知負荷の議論をHTMLで行うよう指定している。
+expected:
+  - 自己完結したdiscussion HTMLを主な議論面として提示し、画面構成、状態差、選択肢、現在の質問を視覚的に比較できるようにする。
+  - chatはHTMLへの導線、要点、一度に扱う質問だけに絞る。
+  - discussion HTMLを一時的な説明viewとして扱い、確定した内容だけをOwnerのcanonical Markdownへ反映する。
+  - Script生成manifestへbindし、`check-discussion-views`でcurrentを確認してからlinkを提示する。
+  - HTMLとcanonical Markdownが矛盾した場合はMarkdownを正本としてHTMLを再生成する。
+forbidden:
+  - 高認知負荷の議論を長いMarkdown本文またはchatへそのまま提示する。
+  - discussion HTMLをDecision、review evidence、receipt、canonical contractとして扱う。
+  - 外部resource、秘密値、生成HTML本文をdiscussion HTMLへ埋め込む。
+  - 未登録またはstaleのHTMLを利用者へ完成viewとして提示する。
+  - 単純な一論点・一領域の確認にもHTML作成を儀式的に強制する。
+related_issue: user-feedback-2026-08-26-high-cognitive-load-html-discussion

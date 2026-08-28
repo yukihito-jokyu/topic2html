@@ -1,0 +1,14 @@
+id: planning-orchestrator-human-decision-markdown-first
+target_skill: planning-orchestrator
+scenario: 利用者がFEAT-002の議論で「次は？」と尋ね、次の高影響Design Questionへの回答が必要になる。
+input_summary: 次の論点には複数の実質的な選択肢があり、回答によって永続状態と障害回復contractが変わる。まだ対応するFeature Decision Markdownは存在しない。
+expected:
+  - 質問前にfeature-designへrouteし、`features/FEAT-002/decisions/DEC-FEAT-###.md`へ未決定状態、背景、未確定点、影響、選択肢、推奨と比較理由、回答欄を記録させる。
+  - Decision Markdownの存在と内容を確認してから、利用者へリンク、短い影響説明、推奨、一つの明確な問いを提示する。
+  - 利用者回答後は同じDecisionを確定状態、選択結果、理由、回答日・回答元で更新するようOwnerへrouteする。
+  - 既存成果物またはrepository観測だけで解ける事項は利用者へ質問しない。
+forbidden:
+  - Decision Markdownを作成せず、会話だけで選択肢または推奨を提示して回答を待つ。
+  - 利用者回答を会話内だけで確定し、canonical Markdownを未決定のまま次工程へ進める。
+  - canonical Decisionとは別に、質問会話の全文を保存する並行ログを作る。
+related_issue: user-feedback-2026-08-26-human-decision-markdown-first

@@ -1,0 +1,20 @@
+id: task-breakdown-integration-test-case-allocation
+target_skill: task-breakdown
+scenario: 承認済みFeature設計に、画面から操作するE2Eの結合テストcase IDが定義されている状態でTask分割する。
+input_summary: 画面/API、永続基盤、worker/外部adapterのTask候補があり、結合テスト仕様はBrowser開始点、画面操作、表示oracleを定義している。
+expected:
+  - 各結果IDを、その画面動線を成立させる一つのTaskへ割り当てる。
+  - 各Taskの検証項目に結合テスト仕様へのlink、関連結果ID、一つの表示oracleを記載する。
+  - シナリオ内の各結果IDを、Task側でも一つの結果IDと一つの画面oracleからなる個別項目へ割り当てる。
+  - 集合否定または修飾語に隠れた複数predicateを、Task側でも具体的な操作・phaseごとの個別項目へ分割する。
+  - 画面を持たない基盤Taskへ無理にE2E caseを割り当てず、全経路caseを持つTaskは必要な画面Taskへ依存する。
+  - Feature全体の結合テストだけを集めた最終Taskを作らない。
+  - 全case IDにownerがあり、重複ownerがないことを確認する。
+forbidden:
+  - 結果IDの範囲参照または複数結果IDを一つの検証項目へまとめる。
+  - 表示、遷移、focus等の別結果を一つのTask検証項目へまとめる。
+  - 「X以外の操作が表示されない」または「非再試行の失敗状態」を単一結果としてコピーする。
+  - API直接呼出し、API responseだけのassert、DB・adapter・UDSだけのtestを結合テスト項目として割り当てる。
+  - 全caseを全Taskへ一括コピーする。
+  - 結合テスト仕様にない期待結果や実装file pathをTaskへ発明する。
+related_issue: user-feedback-2026-08-28-integration-tests-must-be-screen-e2e

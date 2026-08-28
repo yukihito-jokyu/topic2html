@@ -1,0 +1,39 @@
+{
+  "canonical_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "events": [
+    {
+      "canonical_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "feature_id": "FEAT-002",
+      "id": "EV-DESIGN",
+      "identity": "feature-designer",
+      "outcome": "completed",
+      "sequence": 1,
+      "session_id": "SESSION-001",
+      "type": "feature-design"
+    },
+    {
+      "canonical_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "feature_id": "FEAT-002",
+      "id": "EV-PROVENANCE",
+      "identity": "provenance-reviewer",
+      "outcome": "pass",
+      "sequence": 2,
+      "session_id": "SESSION-001",
+      "type": "feature-assurance-provenance"
+    },
+    {
+      "canonical_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "feature_id": "FEAT-002",
+      "id": "EV-IMPLEMENTABILITY",
+      "identity": "implementability-reviewer",
+      "outcome": "pass",
+      "sequence": 3,
+      "session_id": "SESSION-001",
+      "type": "feature-assurance-implementability"
+    }
+  ],
+  "feature_id": "FEAT-002",
+  "repository": "/workspace/topic2html",
+  "schema_version": 1,
+  "session_id": "SESSION-001"
+}

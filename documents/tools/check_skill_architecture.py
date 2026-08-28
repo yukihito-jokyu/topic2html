@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -35,6 +36,27 @@ REMOVED = {
     "implementation-readiness-review",
     "topic2html-orchestrator",
 }
+
+
+def artifact_entry(text: str, path: str) -> dict[str, str]:
+    lines = text.splitlines()
+    header = f"  {path}:"
+    try:
+        start = lines.index(header) + 1
+    except ValueError:
+        return {}
+    result: dict[str, str] = {}
+    for line in lines[start:]:
+        if line and not line.startswith("    "):
+            break
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if ":" not in stripped:
+            return {}
+        key, value = stripped.split(":", 1)
+        result[key.strip()] = value.strip()
+    return result
 
 
 def skill_files() -> dict[str, Path]:
@@ -185,6 +207,36 @@ def main() -> int:
     artifact_map_text = (DOCUMENTS_ROOT / ".ai/workflow/artifact-map.yaml").read_text(encoding="utf-8")
     if "features/*/tasks.manifest.json:" not in artifact_map_text or "derived_from: features/*/tasks.manifest.json" not in artifact_map_text:
         findings.append("artifact map must own the Task manifest and derive handoff JSON from it")
+    discussion_html = artifact_entry(artifact_map_text, "discussion-views/*/*/index.html")
+    discussion_manifest = artifact_entry(artifact_map_text, "discussion-views/*/*/manifest.json")
+    if discussion_html != {"owner": "feature-design", "classification": "discussion_view"}:
+        findings.append("artifact map discussion HTML ownership/classification is invalid")
+    if discussion_manifest != {
+        "owner": "feature-design",
+        "generated_by": "tools/workflowctl/project_adapter.py",
+        "derived_from": "discussion-views/*/*/index.html",
+        "classification": "discussion_manifest",
+    }:
+        findings.append("artifact map discussion manifest ownership/generator/classification is invalid")
+    adapter_text = (DOCUMENTS_ROOT / "tools/workflowctl/project_adapter.py").read_text(encoding="utf-8")
+    adapter_tree = ast.parse(adapter_text)
+    functions = {node.name for node in ast.walk(adapter_tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for contract in ("scan_discussion_views", "register_discussion_view"):
+        if contract not in functions:
+            findings.append(f"project adapter must enforce discussion view contract: {contract}")
+    owner_values = {
+        node.value.value
+        for node in adapter_tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "DISCUSSION_OWNER_SKILL" for target in node.targets)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    }
+    if owner_values != {discussion_html.get("owner")} or discussion_manifest.get("owner") not in owner_values:
+        findings.append("discussion owner differs between artifact map and project adapter")
+    for command in ("register-discussion-view", "check-discussion-views"):
+        if command not in adapter_text:
+            findings.append(f"project adapter CLI is missing discussion command: {command}")
 
     if findings:
         for finding in findings:

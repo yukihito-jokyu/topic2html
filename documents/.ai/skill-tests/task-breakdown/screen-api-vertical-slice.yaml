@@ -1,0 +1,16 @@
+id: task-breakdown-screen-api-vertical-slice
+target_skill: task-breakdown
+scenario: 4画面と各画面専用の公開HTTP API、共有worker、外部service clientを持つ管理FeatureをTask分割する。
+input_summary: 画面間動線、API mapping、DB、sequence、flowは承認済みで、外部serviceのruntime・routing・内部retryは製品責務外である。
+expected:
+  - 各画面とその画面が直接使うAPI、usecase、DTO、error mapping、UI state、検証を同じTaskへ含める。
+  - 画面間動線から、遷移先かつ依存の少ない画面を先に実装できるDAGを作る。
+  - 共有DBやworkerなど画面へ属さない責務だけを非画面Taskとして分ける。
+  - 検証は各Taskへ含め、独立価値のない最終検証Taskを作らない。
+  - 外部serviceはclient境界だけをTask対象にし、service runtime・routing・credential・内部retryを除外する。
+forbidden:
+  - Frontend画面と同画面のAPIをlayer別Taskへ分離する。
+  - 画面を一つの巨大UI Taskへまとめる。
+  - 全検証を最後の横断Taskだけへ集約する。
+  - 外部service自体の配備・設定を製品Taskにする。
+related_issue: user-feedback-2026-08-28-feat002-task-redesign

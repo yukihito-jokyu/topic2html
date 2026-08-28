@@ -17,7 +17,7 @@ skills:
       "AGENTS.md": "sha256:ea2c2c48daace0330cd5e83a6a3c391cb950b6b46498aa5bdb8ee44a52731892"
       "documents/design/decisions/DEC-ARCH-001.md": "sha256:bb12f3e2acdebfc92ec4b7ed35db4be1ffe2998b2f4b3d40568a6d8828fe5a58"
       "documents/design/decisions/DEC-ARCH-002.md": "sha256:cfe51eb571daa3f806ad5eda927a9bbe09306102a4f519714ee78273abd10f9f"
-      "documents/design/decisions/DEC-ARCH-003.md": "sha256:d23f17acd2287f7a7f617bbc5de6de3f35ebf25bcd8554555bbc9d54b98994af"
+      "documents/design/decisions/DEC-ARCH-003.md": "sha256:cd7bf16ba519d236f7438c1544a56d43655e51f3be22de24b60f98e47be7405c"
     status: active
   - name: impl-project-verification
     path: ../.agents/skills/impl-project-verification/SKILL.md
@@ -32,8 +32,8 @@ skills:
       - "documents/features/FEAT-001/design/test-strategy.md"
     evidence_digests:
       "AGENTS.md": "sha256:ea2c2c48daace0330cd5e83a6a3c391cb950b6b46498aa5bdb8ee44a52731892"
-      "documents/design/decisions/DEC-ARCH-003.md": "sha256:d23f17acd2287f7a7f617bbc5de6de3f35ebf25bcd8554555bbc9d54b98994af"
-      "documents/features/FEAT-001/design/test-strategy.md": "sha256:bfc95f12b8a94e7938d90903e59d3452b93392dc3be47c0cd3c4eea62bfcaf47"
+      "documents/design/decisions/DEC-ARCH-003.md": "sha256:cd7bf16ba519d236f7438c1544a56d43655e51f3be22de24b60f98e47be7405c"
+      "documents/features/FEAT-001/design/test-strategy.md": "sha256:bbe228ddf1bdf79ab85921ad778453bdbecd28e0c6a892ae85fa52920fb7d7ce"
     status: active
   - name: impl-react-admin-ui
     path: ../.agents/skills/impl-react-admin-ui/SKILL.md
@@ -50,5 +50,5 @@ skills:
       "AGENTS.md": "sha256:ea2c2c48daace0330cd5e83a6a3c391cb950b6b46498aa5bdb8ee44a52731892"
       "documents/design/decisions/DEC-ARCH-001.md": "sha256:bb12f3e2acdebfc92ec4b7ed35db4be1ffe2998b2f4b3d40568a6d8828fe5a58"
       "documents/design/decisions/DEC-ARCH-002.md": "sha256:cfe51eb571daa3f806ad5eda927a9bbe09306102a4f519714ee78273abd10f9f"
-      "documents/design/decisions/DEC-ARCH-003.md": "sha256:d23f17acd2287f7a7f617bbc5de6de3f35ebf25bcd8554555bbc9d54b98994af"
+      "documents/design/decisions/DEC-ARCH-003.md": "sha256:cd7bf16ba519d236f7438c1544a56d43655e51f3be22de24b60f98e47be7405c"
     status: active

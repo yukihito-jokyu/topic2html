@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 PROTOTYPE_ROOT = Path(__file__).resolve().parents[1]
 LEDGER = PROTOTYPE_ROOT / "trusted" / "ledger.json"
+SESSION_STATUS_MOCK = PROTOTYPE_ROOT.parents[1] / ".ai/skill-eval-workspace/workflow-evidence-mode/mock/session-evidence-status.json"
 SPEC = importlib.util.spec_from_file_location("workflowctl", PROTOTYPE_ROOT / "workflowctl.py")
 assert SPEC is not None and SPEC.loader is not None
 workflowctl = importlib.util.module_from_spec(SPEC)
@@ -23,7 +26,17 @@ project_adapter = importlib.util.module_from_spec(PROJECT_SPEC)
 PROJECT_SPEC.loader.exec_module(project_adapter)
 
 
+def discussion_html(body: str = "<main>Screen</main>", head: str = "") -> str:
+    csp = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    return f'<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}">{head}<title>View</title></head><body>{body}</body></html>\n'
+
+
 class WorkflowPrototypeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        session = mock.patch.dict(os.environ, {"CODEX_SESSION_ID": "SESSION-001"})
+        session.start()
+        self.addCleanup(session.stop)
+
     def fixture_copy(self, name: str) -> tuple[tempfile.TemporaryDirectory[str], Path]:
         temporary = tempfile.TemporaryDirectory()
         destination = Path(temporary.name) / name
@@ -35,6 +48,43 @@ class WorkflowPrototypeTest(unittest.TestCase):
         ledger = workflowctl.load_json(LEDGER)
         workflowctl.atomic_write_json(path, ledger)
         return path, ledger
+
+    def write_session_evidence(self, root: Path) -> tuple[Path, dict]:
+        feature_id = "FEAT-002"
+        canonical_digest = workflowctl.subject_digest(
+            root,
+            sorted(project_adapter.canonical_scope(root, feature_id)),
+        )
+        session_id = "SESSION-001"
+        events = [
+            ("EV-DESIGN", "feature-designer", "completed", "feature-design"),
+            ("EV-PROVENANCE", "provenance-reviewer", "pass", "feature-assurance-provenance"),
+            ("EV-IMPLEMENTABILITY", "implementability-reviewer", "pass", "feature-assurance-implementability"),
+            ("EV-APPROVAL", "human-user", "approved", "human-approval"),
+        ]
+        value = {
+            "canonical_digest": canonical_digest,
+            "events": [
+                {
+                    "canonical_digest": canonical_digest,
+                    "feature_id": feature_id,
+                    "id": event_id,
+                    "identity": identity,
+                    "outcome": outcome,
+                    "sequence": sequence,
+                    "session_id": session_id,
+                    "type": event_type,
+                }
+                for sequence, (event_id, identity, outcome, event_type) in enumerate(events, start=1)
+            ],
+            "feature_id": feature_id,
+            "repository": root.resolve().as_posix(),
+            "schema_version": 1,
+            "session_id": session_id,
+        }
+        path = root / "session-evidence.json"
+        workflowctl.atomic_write_json(path, value)
+        return path, value
 
     def write_verification_evidence(self, root: Path, name: str, revision: str, exit_code: int) -> dict[str, str]:
         path = root / "evidence" / "runs" / name
@@ -64,10 +114,410 @@ class WorkflowPrototypeTest(unittest.TestCase):
     def test_real_repository_is_safe_blocked_until_current_receipts_exist(self) -> None:
         repository_root = PROTOTYPE_ROOT.parents[2]
         result = project_adapter.status(repository_root)
-        self.assertEqual(set(result["state"]["features"]), {"FEAT-001"})
+        self.assertEqual(set(result["state"]["features"]), {"FEAT-001", "FEAT-002"})
         self.assertEqual(result["state"]["implementation_ready_features"], [])
         self.assertTrue(all(feature["current_gate"] == "blocked_missing_current_receipts" for feature in result["state"]["features"].values()))
+        feature = result["state"]["features"]["FEAT-002"]
+        self.assertEqual(feature["task_count"], len(feature["tasks"]))
+        self.assertTrue(all(task["start_gate"] == "blocked" for task in feature["tasks"].values()))
         self.assertEqual(project_adapter.generate_handoffs(repository_root, check=True), 0)
+
+    def test_missing_task_manifest_is_reported_without_handoff_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+
+            report = project_adapter.status(root)
+
+            self.assertIn("WF-PROJECT-TASKS-MISSING", {item["code"] for item in report["findings"]})
+            self.assertIn("WF-PROJECT-DERIVED-VIEW-MISSING", {item["code"] for item in report["findings"]})
+            self.assertEqual(project_adapter.generate_handoffs(root, check=True), 0)
+            self.assertFalse((documents / "features/FEAT-002/implementation-handoff.json").exists())
+
+    def test_session_evidence_reaches_task_breakdown_without_host_receipts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            evidence_path, _ = self.write_session_evidence(root)
+
+            report = project_adapter.session_evidence_status(root, evidence_path)
+
+            feature = report["state"]["features"]["FEAT-002"]
+            expected = workflowctl.load_json(SESSION_STATUS_MOCK)
+            expected["repository"] = root.resolve().as_posix()
+            self.assertEqual(report, expected)
+            self.assertEqual(report["evidence_mode"], {
+                "authenticity": "active_orchestrator_observation",
+                "durability": "current_session_only",
+                "kind": "session_evidence",
+            })
+            self.assertEqual(feature["current_gate"], "task_breakdown_ready_in_session")
+            self.assertTrue(feature["requires_reconfirmation_after_session"])
+            output = root / "status.json"
+            self.assertEqual(project_adapter.main([
+                "check",
+                str(root),
+                "--session-evidence",
+                str(evidence_path),
+                "--gate",
+                "planning-ready",
+                "--subject-id",
+                "FEAT-002",
+                "--output",
+                str(output),
+            ]), 0)
+            self.assertEqual(workflowctl.load_json(output), report)
+            second_output = root / "status-second.json"
+            self.assertEqual(project_adapter.main([
+                "check",
+                str(root),
+                "--session-evidence",
+                str(evidence_path),
+                "--gate",
+                "planning-ready",
+                "--subject-id",
+                "FEAT-002",
+                "--output",
+                str(second_output),
+            ]), 0)
+            self.assertEqual(output.read_bytes(), second_output.read_bytes())
+            self.assertEqual(output.read_text(encoding="utf-8"), project_adapter.stable(expected))
+            self.assertEqual(project_adapter.main([
+                "check",
+                str(root),
+                "--session-evidence",
+                str(evidence_path),
+                "--gate",
+                "planning-ready",
+                "--subject-id",
+                "FEAT-002",
+                "--output",
+                str(output),
+            ]), 2)
+            invalid_gate_output = root / "invalid-gate.json"
+            self.assertEqual(project_adapter.main([
+                "check",
+                str(root),
+                "--session-evidence",
+                str(evidence_path),
+                "--gate",
+                "implementation-start",
+                "--subject-id",
+                "TASK-002-01",
+                "--output",
+                str(invalid_gate_output),
+            ]), 1)
+            self.assertFalse(invalid_gate_output.exists())
+            invalid_subject_output = root / "invalid-subject.json"
+            self.assertEqual(project_adapter.main([
+                "check",
+                str(root),
+                "--session-evidence",
+                str(evidence_path),
+                "--gate",
+                "planning-ready",
+                "--subject-id",
+                "FEAT-001",
+                "--output",
+                str(invalid_subject_output),
+            ]), 1)
+            self.assertFalse(invalid_subject_output.exists())
+
+            replay_output = root / "replay.json"
+            with mock.patch.dict(os.environ, {"CODEX_SESSION_ID": "SESSION-002"}):
+                self.assertEqual(project_adapter.main([
+                    "check",
+                    str(root),
+                    "--session-evidence",
+                    str(evidence_path),
+                    "--gate",
+                    "planning-ready",
+                    "--subject-id",
+                    "FEAT-002",
+                    "--output",
+                    str(replay_output),
+                ]), 1)
+            self.assertFalse(replay_output.exists())
+
+    def test_session_evidence_rejects_missing_approval_identity_collision_and_stale_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            evidence_path, value = self.write_session_evidence(root)
+
+            missing = dict(value)
+            missing["events"] = value["events"][:-1]
+            missing_path = root / "missing-approval.json"
+            workflowctl.atomic_write_json(missing_path, missing)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status(root, missing_path)
+
+            collision = json.loads(json.dumps(value))
+            collision["events"][1]["identity"] = collision["events"][0]["identity"]
+            collision_path = root / "identity-collision.json"
+            workflowctl.atomic_write_json(collision_path, collision)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status(root, collision_path)
+
+            design = documents / "features/FEAT-002/design.md"
+            design.write_text("# changed after approval\n", encoding="utf-8")
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.session_evidence_status(root, evidence_path)
+
+    def test_discussion_view_is_registered_and_staleness_is_derived(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            html = documents / "discussion-views/FEAT-002/screen-design/index.html"
+            html.parent.mkdir(parents=True)
+            html.write_text(discussion_html(), encoding="utf-8")
+            source = "documents/features/FEAT-002/design.md"
+
+            manifest = project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", [source])
+            report = project_adapter.status(root)
+
+            self.assertTrue(manifest.is_file())
+            self.assertEqual(report["state"]["discussion_views"], [{
+                "feature_id": "FEAT-002",
+                "path": "documents/discussion-views/FEAT-002/screen-design",
+                "state": "current",
+                "topic_id": "screen-design",
+            }])
+            self.assertFalse(any(item["code"].startswith("WF-PROJECT-DISCUSSION-VIEW") for item in report["findings"]))
+            self.assertFalse(any("discussion-views" in path for path in project_adapter.canonical_scope(root, "FEAT-002")))
+            inventory = next(item for item in project_adapter.feature_inventory(root) if item["feature_id"] == "FEAT-002")
+            self.assertFalse(any("discussion-views" in path for path in inventory["source_digests"]))
+            documents_states, documents_findings = project_adapter.scan_discussion_views(documents, {"FEAT-002"})
+            self.assertEqual(documents_states[0]["state"], "current")
+            self.assertEqual(documents_findings, [])
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.register_discussion_view(documents, "FEAT-002", "screen-design", ["features/FEAT-002/design.md"])
+
+            (documents / "features/FEAT-002/design.md").write_text("# changed\n", encoding="utf-8")
+            stale = project_adapter.status(root)
+            self.assertEqual(stale["state"]["discussion_views"][0]["state"], "stale")
+            self.assertIn("WF-PROJECT-DISCUSSION-VIEW-STALE", {item["code"] for item in stale["findings"]})
+
+            project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", [source])
+            html.write_text(html.read_text(encoding="utf-8").replace("Screen", "Changed screen"), encoding="utf-8")
+            html_stale = project_adapter.status(root)
+            self.assertEqual(html_stale["state"]["discussion_views"][0]["state"], "stale")
+
+    def test_discussion_view_detects_unregistered_and_external_resources(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            html = documents / "discussion-views/FEAT-002/screen-design/index.html"
+            html.parent.mkdir(parents=True)
+            html.write_text(discussion_html(), encoding="utf-8")
+
+            unregistered = project_adapter.status(root)
+            self.assertIn("WF-PROJECT-DISCUSSION-VIEW-UNREGISTERED", {item["code"] for item in unregistered["findings"]})
+            self.assertEqual(project_adapter.main(["check-discussion-views", str(root)]), 1)
+
+            forbidden_cases = (
+                '<script src="https://example.invalid/app.js"></script>',
+                '<img srcset="data:image/png;base64,AAAA 1x, https://example.invalid/image.png 2x">',
+                '<svg><image href="https://example.invalid/image.svg"></image></svg>',
+                '<script>navigator.sendBeacon("https://example.invalid", "data")</script>',
+                '<script>const image = new Image(); image.src = "https://example.invalid/image.png";</script>',
+                '<input type="image" src="https://example.invalid/button.png">',
+                '<img src="https://example.invalid/a" src="data:image/png;base64,AAAA">',
+                '<iframe srcdoc="&lt;img src=https://example.invalid/a&gt;"></iframe>',
+                "<script>window['fet'+'ch']('https://example.invalid')</script>",
+                '<script src="data:text/javascript,location.href=\'https://example.invalid\'"></script>',
+                '<style>body { background: url(https://example.invalid/a); }</style>',
+            )
+            for forbidden in forbidden_cases:
+                with self.subTest(forbidden=forbidden):
+                    html.write_text(discussion_html(forbidden), encoding="utf-8")
+                    self.assertTrue(project_adapter.validate_discussion_html(html))
+                    with self.assertRaises(workflowctl.PrototypeError):
+                        project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", ["documents/features/FEAT-002/design.md"])
+
+            html.write_text(discussion_html("<main><code>fetch()</code><p>CSS url(foo)</p></main>"), encoding="utf-8")
+            self.assertEqual(project_adapter.validate_discussion_html(html), [])
+
+            html.write_text('<!doctype html><html><head><title>View</title></head><body><main>Screen</main></body></html>\n', encoding="utf-8")
+            self.assertIn("exactly one required static Content-Security-Policy meta is required", project_adapter.validate_discussion_html(html))
+
+    def test_discussion_view_cli_register_and_check(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            html = documents / "discussion-views/FEAT-002/screen-design/index.html"
+            html.parent.mkdir(parents=True)
+            html.write_text(discussion_html(), encoding="utf-8")
+
+            self.assertEqual(project_adapter.main([
+                "register-discussion-view",
+                str(root),
+                "--feature-id",
+                "FEAT-002",
+                "--topic-id",
+                "screen-design",
+                "--source",
+                "documents/features/FEAT-002/design.md",
+            ]), 0)
+            self.assertEqual(project_adapter.main(["check-discussion-views", str(root)]), 0)
+
+    def test_discussion_view_rejects_noncanonical_source_and_unmanaged_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            html = documents / "discussion-views/FEAT-002/screen-design/index.html"
+            html.parent.mkdir(parents=True)
+            html.write_text(discussion_html(), encoding="utf-8")
+            outside = documents / "notes.md"
+            outside.write_text("not canonical\n", encoding="utf-8")
+            feature_html = documents / "features/FEAT-002/not-canonical.html"
+            feature_html.write_text("not canonical\n", encoding="utf-8")
+
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", ["documents/notes.md"])
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", ["documents/features/FEAT-002/not-canonical.html"])
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", ["documents/design/architecture.md"])
+            self.assertNotIn("documents/features/FEAT-002/not-canonical.html", project_adapter.canonical_scope(root, "FEAT-002"))
+
+            project_adapter.register_discussion_view(root, "FEAT-002", "screen-design", ["documents/features/FEAT-002/design.md"])
+            unmanaged = html.parent / "assets"
+            unmanaged.mkdir()
+            (unmanaged / "style.css").write_text("body {}\n", encoding="utf-8")
+            report = project_adapter.status(root)
+            self.assertIn("WF-PROJECT-DISCUSSION-VIEW-MALFORMED", {item["code"] for item in report["findings"]})
+
+    def test_discussion_view_detects_orphan_and_malformed_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            for relative in ("requirements/requirements.md", "planning/feature-map.md", "design/architecture.md", "features/FEAT-002/design.md", "features/FEAT-002/requirements.md"):
+                path = documents / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"# {relative}\n", encoding="utf-8")
+            orphan = documents / "discussion-views/FEAT-999/screen-design/index.html"
+            orphan.parent.mkdir(parents=True)
+            orphan.write_text(discussion_html(), encoding="utf-8")
+            (documents / "features/FEAT-999").mkdir()
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.register_discussion_view(root, "FEAT-999", "screen-design", ["documents/design/architecture.md"])
+            malformed = documents / "discussion-views/FEAT-002/screen-design"
+            malformed.mkdir(parents=True)
+            (malformed / "index.html").write_text(discussion_html(), encoding="utf-8")
+            (malformed / "manifest.json").write_text("{}\n", encoding="utf-8")
+
+            report = project_adapter.status(root)
+            codes = {item["code"] for item in report["findings"]}
+            self.assertIn("WF-PROJECT-DISCUSSION-VIEW-ORPHAN", codes)
+            self.assertIn("WF-PROJECT-DISCUSSION-VIEW-MALFORMED", codes)
+
+    def test_discussion_view_scan_rejects_symlinked_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            (documents / "features/FEAT-002").mkdir(parents=True)
+            (documents / "features/FEAT-002/requirements.md").write_text("# Requirements\n", encoding="utf-8")
+            (documents / "features/FEAT-002/design.md").write_text("# Design\n", encoding="utf-8")
+            outside = root / "outside"
+            (outside / "FEAT-002/screen-design").mkdir(parents=True)
+            (documents / "discussion-views").symlink_to(outside, target_is_directory=True)
+
+            states, findings = project_adapter.scan_discussion_views(root, {"FEAT-002"})
+
+            self.assertEqual(states, [])
+            self.assertEqual({item["code"] for item in findings}, {"WF-PROJECT-DISCUSSION-VIEW-MALFORMED"})
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.open_discussion_directory(root, "FEAT-002", "screen-design")
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.repository_file_snapshot(
+                    root,
+                    "documents/discussion-views/FEAT-002/screen-design/index.html",
+                )
+
+    def test_discussion_view_registration_rejects_symlinked_lock_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            feature = documents / "features/FEAT-002"
+            feature.mkdir(parents=True)
+            (feature / "requirements.md").write_text("# Requirements\n", encoding="utf-8")
+            (feature / "design.md").write_text("# Design\n", encoding="utf-8")
+            html = documents / "discussion-views/FEAT-002/screen-design/index.html"
+            html.parent.mkdir(parents=True)
+            html.write_text(discussion_html(), encoding="utf-8")
+            outside = root / "outside-locks"
+            outside.mkdir()
+            lock_parent = documents / ".ai/workflow/locks/discussion-views"
+            lock_parent.mkdir(parents=True)
+            (lock_parent / "FEAT-002").symlink_to(outside, target_is_directory=True)
+
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.register_discussion_view(
+                    root,
+                    "FEAT-002",
+                    "screen-design",
+                    ["documents/features/FEAT-002/design.md"],
+                )
+
+            self.assertEqual(list(outside.iterdir()), [])
+
+    def test_discussion_view_cli_rejects_symlinked_manifest_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            documents = root / "documents"
+            feature = documents / "features/FEAT-002"
+            feature.mkdir(parents=True)
+            (feature / "requirements.md").write_text("# Requirements\n", encoding="utf-8")
+            (feature / "design.md").write_text("# Design\n", encoding="utf-8")
+            view = documents / "discussion-views/FEAT-002/screen-design"
+            view.mkdir(parents=True)
+            (view / "index.html").write_text(discussion_html(), encoding="utf-8")
+            outside = root / "outside-manifest.json"
+            outside.write_text("outside\n", encoding="utf-8")
+            (view / "manifest.json").symlink_to(outside)
+
+            exit_code = project_adapter.main([
+                "register-discussion-view",
+                str(root),
+                "--feature-id",
+                "FEAT-002",
+                "--topic-id",
+                "screen-design",
+                "--source",
+                "documents/features/FEAT-002/design.md",
+            ])
+
+            self.assertEqual(exit_code, 2)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "outside\n")
 
     def test_project_receipt_lifecycle_can_reach_implementation_ready(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -134,6 +584,22 @@ class WorkflowPrototypeTest(unittest.TestCase):
             self.assertEqual(task["completion_gate"], "verified")
             self.assertEqual(report["state"]["implementation_completed_features"], ["FEAT-002"])
             self.assertEqual(project_adapter.main(["check", str(root), "--event-ledger", str(ledger_path), "--gate", "implementation-completion", "--subject-id", "TASK-002-03", "--output", str(root / "status.json")]), 0)
+
+            ledger_map = {event["id"]: dict(event) for event in ledger["events"]}
+            malicious_implementation = dict(ledger_map["EV-IMPLEMENT"])
+            malicious_implementation["changed_paths"] = ["documents/discussion-views/FEAT-002/screen-design/index.html"]
+            ledger_map["EV-IMPLEMENT"] = malicious_implementation
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.project_scope(root, ledger_map, ledger_map["EV-VERIFY"])
+            ledger_map = {event["id"]: dict(event) for event in ledger["events"]}
+            malicious_verification = dict(ledger_map["EV-VERIFY"])
+            malicious_verification["evidence"] = [{
+                "digest": "sha256:" + "0" * 64,
+                "path": "documents/discussion-views/FEAT-002/screen-design/index.html",
+            }]
+            ledger_map["EV-VERIFY"] = malicious_verification
+            with self.assertRaises(workflowctl.PrototypeError):
+                project_adapter.project_scope(root, ledger_map, malicious_verification)
 
             retry = dict(next(event for event in ledger["events"] if event["id"] == "EV-IMPLEMENT"))
             retry.update({"base_revision": "head-001", "current_revision": "head-002", "head_revision": "head-002", "id": "EV-IMPLEMENT-OLD-PREFLIGHT", "sequence": 2, "supersedes": "EV-IMPLEMENT", "workflow_sequence": 10})
@@ -565,6 +1031,12 @@ class WorkflowPrototypeTest(unittest.TestCase):
             self.assertEqual(subprocess.run([*base, "--output", str(second), *command], cwd=PROTOTYPE_ROOT).returncode, 0)
             first_value, second_value = json.loads(first.read_text()), json.loads(second.read_text())
             self.assertEqual(first_value["comparison_projection_sha256"], second_value["comparison_projection_sha256"])
+            self.assertIn("ended_at", first_value)
+            self.assertIn("execution_identity", first_value["environment"])
+            self.assertIsInstance(first_value["environment"]["git_dirty"], bool)
+            self.assertIsInstance(first_value["environment"]["git_untracked"], bool)
+            self.assertTrue(first_value["environment"]["git_status_sha256"].startswith("sha256:"))
+            self.assertTrue(first_value["environment"]["tool_version"].startswith("Python "))
             self.assertEqual(subprocess.run([*base, "--output", str(first), *command], cwd=PROTOTYPE_ROOT).returncode, 2)
 
     def test_duplicate_json_key_is_rejected(self) -> None:

@@ -19,3 +19,16 @@
 ## L4 — 人間決定
 
 製品の目的、対象ユーザー・権限、責任主体、事業ルール、または複数の合理的解釈が振る舞いを大きく変える判断は、人間と議論して決める。
+
+## 意味を決める質問のMarkdown先行記録
+
+Planning中にRequirement、Feature、Design、TechnologyまたはTaskの意味を決めるため利用者の回答を待つ質問は、会話だけで提示しない。質問する前に、該当成果物のOwnerが所有するcanonical Markdownを作成または更新し、次を記録する。
+
+- 安定したIDと`decision_required`相当の未決定状態
+- 背景、未確定点、回答によって変わる範囲
+- 実質的な選択肢がある場合は選択肢、比較理由、推奨
+- 利用者回答と確定理由を追記する場所
+
+Feature固有・architecture固有の判断は各`decisions/`、要求衝突・要求不足は`unresolved-issues.md`など、既存Ownerのcanonicalを使う。Technical Discoveryの`question.md`は実験で反証する技術的未知を記録するものであり、人間Decisionの代用にしない。実験後も人間の意味選択が必要なら、証拠を依存先のRequirementまたはDesign Decisionから参照して質問する。質問専用の会話ログや正本と競合する並行資料を作らない。
+
+OrchestratorはMarkdownの存在と未決定内容を確認してから、そのリンク、短い影響説明、推奨、一つの明確な問いを利用者へ提示する。回答後はOwnerが同じMarkdownを選択結果、理由、回答日・回答元で更新してから次の意味工程へ進む。リポジトリ観測で解ける事項、L1/L2、進捗確認、外部操作の実行許可、既存成果物全体への最終承認はこの記録対象に含めず、それぞれの既存規約とevent/receiptに従う。

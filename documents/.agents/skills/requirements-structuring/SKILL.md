@@ -9,7 +9,7 @@ description: Raw・重複・矛盾を含む要求を、関係と根拠を持つ�
 
 `requirements/{system-context,requirements,business-rules,nonfunctional-requirements,constraints,unresolved-issues}.md`とRequirement Decisionを所有する。Feature・architecture・実装を決めない。
 
-最初に`../../skill-references/workflow-contract.md`と`artifact-contract.md`を読む。
+最初に`../../skill-references/workflow-contract.md`、`artifact-contract.md`、`../../../.ai/workflow/decision-policy.md`を読む。
 
 ## Flow
 

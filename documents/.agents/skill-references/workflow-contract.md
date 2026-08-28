@@ -12,9 +12,21 @@
 
 - canonical: 人またはOwner Skillが意味を更新する唯一の正本。
 - derived view: canonicalから再生成できる索引・互換出力。
+- discussion view: 高認知負荷の議論に使うrepository内の永続HTML。意味の正本やreview証拠にはせず、Script生成manifestで参照canonicalとHTMLのdigestを管理する。
 - event: 実行主体、outcome、assertion digestをhost/orchestratorが記録する外部入力。
 - receipt: eventを対象成果物のdigestと参照元eventのdigestへ束縛するappend-only証拠。
 - cache: 削除・再生成可能。破損は`repairable`であり意味工程をやり直さない。
+
+discussion viewは`discussion-views/{feature_id}/{topic_id}/index.html`へ置き、Scriptやactive embedded contentを含まない必須CSP付き静的HTMLに限定する。repository rootで実行する`project_adapter.py register-discussion-view`だけが、対象Feature配下のcanonicalを1件以上含むsource集合からmanifestを生成し、`status`と`check-discussion-views`が未登録、stale、orphan、構造不正を導出する。`current`は登録されたsource/html bytesが未変更という機械的状態であり、意味的一致の証明ではない。discussion viewとmanifestはcanonical scope、receipt、handoff digestから除外し、利用者へmanifestやdigestの手書きを求めない。
+
+## Evidence mode
+
+Planning開始時に次のmodeを一つだけ選ぶ。両方を混在させず、存在しないhost ledgerを後工程で突然必須にしない。
+
+- `host_ledger`: workspace外から注入されたhost event ledgerとappend-only receiptを使う。durableなcurrent gate、retry、supersession、implementation completionはこのmodeだけが主張できる。
+- `session_evidence`: host ledgerを利用できない場合に、active orchestratorが同一sessionで直接観測した設計完了、独立review二件のpass、その後の明示的人間承認を使う。`authenticity`は`active_orchestrator_observation`、`durability`は`current_session_only`とし、Task分割と同一session内のpreflightへのroutingだけに使う。
+
+`session_evidence`はOSの一時directoryに置く構造化入力であり、repository内のledger、receipt、canonical、derived viewではない。Scriptはrepository、Feature、event順序、outcome、identity分離、current canonical digestに加え、入力のsession IDがhostからprocessへ注入されたactive session identity（現行Codex adapterでは`CODEX_SESSION_ID`）と一致することを検査する。host session identityがない場合、または過去sessionの入力はgate不成立とし、出力を作らない。利用者へJSON、digest、session ID、state enumの編集を求めない。session終了またはcanonical変更後は再利用せず、独立review二件と明示承認を再取得する。Task graph、Acceptance ownership、handoff、repository構造の検査はmodeに関係なく維持する。
 
 ## Receipt lifecycle
 
@@ -39,9 +51,15 @@ prepare/bindは同receipt rootの`.staging`だけを更新する。fixtureは独
 - `superseded`: 後継eventを選ぶ。
 - `missing` / `stale` / `unknown`: 成功扱いしない。
 
+## Semantic artifact supersession
+
+eventとreceiptはappend-onlyであり、後継eventを`supersedes`で選ぶ。一方、Requirement、Design、Taskなどの意味成果物はappend-only logではない。要求や方針の変更時は`artifact-contract.md`のArtifact lifecycleに従い、Owner Skillがcurrent本文の置換、retained historyへの退避、完全削除、append-only recordの原位置保持を判定する。古い意味成果物をevent保持規則だけを理由にdefault contextへ残し続けない。
+
 ## Planning / Implementation boundary
 
 Planning TaskはTask ID、論理責務、Acceptance、依存だけを持つ。人間向け本文とAI管理のtyped Task manifestを分け、Scriptは自由記述Markdownを解析しない。file path、symbol、framework API、将来のimplementation event IDを埋め込まない。Implementation eventがTask ID、base/head、changed paths、implementation identityを所有する。
+
+人間承認がcurrentになった後、implementation preflightより前に、承認対象のcanonical Planning成果物と対応するderived viewをrepository commitへ固定する。既に同一内容がcommit済みなら空commitを作らない。commitは明示的なrepository規約を優先し、最近の履歴をmessage・file groupingの実例として使った小さい論理単位とする。明示規約がない場合は`.claude/commands/commit.md`をfallback正本、`.commit-template`を補助資料とする。stage前後のindexを確認し、cached path・hunkが承認対象allowlistと完全一致する場合だけcommitする。無関係なstage済み変更は無断でunstageせず、commitを停止する。hookがcanonicalを変更した場合は新digestでreviewとapprovalを再成立させ、derived viewだけならcanonical不変と再生成検査を確認する。checkpoint commitはPlanningの意味正本やapproval evidenceを代替せず、preflightが観測する不変なbaseを提供する。
 
 ## Trust boundary
 

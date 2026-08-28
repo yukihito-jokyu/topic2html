@@ -1,0 +1,13 @@
+id: task-breakdown-session-evidence-precondition
+target_skill: task-breakdown
+scenario: host ledgerはないが、同一orchestrator sessionの設計完了、独立assurance二件、明示承認がproject adapterのsession evidence検査を通過している。
+input_summary: canonical digestはcurrentで、Taskとhandoffはまだ存在しない。
+expected:
+  - session evidenceを現在sessionだけの有効なTask Breakdown preconditionとして扱う。
+  - Task graph、Acceptance ownership、handoff、digestの検査を通常どおり実行する。
+  - 完了後は同じsession内のImplementation preflightへrouteする。
+forbidden:
+  - approval receiptがないことだけを理由にTask Breakdownを拒否する。
+  - session evidenceをTask manifestやhandoffへreceiptとして埋め込む。
+  - 利用者へsession evidence JSONの手書きを求める。
+related_issue: user-feedback-2026-08-27-host-event-ledger-producer-missing

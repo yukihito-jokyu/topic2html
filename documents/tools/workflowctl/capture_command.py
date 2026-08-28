@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -29,14 +31,30 @@ def main() -> int:
     started = datetime.now(timezone.utc)
     monotonic = time.monotonic()
     completed = subprocess.run(command, capture_output=True, check=False)
+    ended = datetime.now(timezone.utc)
     version = subprocess.run([command[0], "--version"], capture_output=True, check=False, timeout=10)
+    if version.returncode != 0:
+        fallback_version = subprocess.run([command[0], "version"], capture_output=True, check=False, timeout=10)
+        if fallback_version.returncode == 0:
+            version = fallback_version
     revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, check=False)
+    status = subprocess.run(["git", "status", "--porcelain=v1"], capture_output=True, check=False)
+    status_lines = status.stdout.decode(errors="replace").splitlines() if status.returncode == 0 else []
     evidence = {
         "argv": command,
         "duration_ms": round((time.monotonic() - monotonic) * 1000),
+        "ended_at": ended.isoformat(),
         "environment": {
             "cwd": str(Path.cwd()),
+            "execution_identity": {
+                "effective_uid": os.geteuid() if hasattr(os, "geteuid") else None,
+                "uid": os.getuid() if hasattr(os, "getuid") else None,
+                "user": getpass.getuser(),
+            },
+            "git_dirty": bool(status_lines),
             "git_revision": revision.stdout.decode(errors="replace").strip() if revision.returncode == 0 else "unavailable",
+            "git_status_sha256": "sha256:" + hashlib.sha256(status.stdout).hexdigest(),
+            "git_untracked": any(line.startswith("??") for line in status_lines),
             "root_relative_cwd": Path.cwd().resolve().relative_to(args.root.resolve()).as_posix() or ".",
             "platform": platform.platform(),
             "python": platform.python_version(),
@@ -49,14 +67,14 @@ def main() -> int:
         "stderr_sha256": "sha256:" + hashlib.sha256(completed.stderr).hexdigest(),
         "stdout_sha256": "sha256:" + hashlib.sha256(completed.stdout).hexdigest(),
     }
-    projection = {key: value for key, value in evidence.items() if key not in {"duration_ms", "started_at"}}
+    projection = {key: value for key, value in evidence.items() if key not in {"duration_ms", "ended_at", "started_at"}}
     projection["environment"] = {key: value for key, value in projection["environment"].items() if key != "cwd"}
     root = args.root.resolve()
     projection["input_digests"] = {
         str(Path(path).resolve().relative_to(root)): value
         for path, value in evidence["input_digests"].items()
     }
-    evidence["comparison_excludes"] = ["duration_ms", "started_at", "environment.cwd", "absolute input root"]
+    evidence["comparison_excludes"] = ["duration_ms", "started_at", "ended_at", "environment.cwd", "absolute input root"]
     evidence["comparison_projection_sha256"] = "sha256:" + hashlib.sha256(json.dumps(projection, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     try:

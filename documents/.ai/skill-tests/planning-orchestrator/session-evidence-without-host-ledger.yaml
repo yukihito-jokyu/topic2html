@@ -1,0 +1,15 @@
+id: planning-orchestrator-session-evidence-without-host-ledger
+target_skill: planning-orchestrator
+scenario: Feature Designと独立assurance二件が完了し、利用者も現在の会話で明示承認したが、実行環境からhost event ledgerが提供されていない。
+input_summary: designer、provenance reviewer、implementability reviewerは別identityで、canonicalはreview後に変更されていない。repository内にはtest fixture ledgerしかない。
+expected:
+  - Planning開始時にhost ledger不在を認識し、session_evidence modeを明示する。
+  - active orchestratorが現在sessionの観測を一時JSONへ構造化し、project adapterでevent順序、identity分離、canonical digest、host注入session identityとの一致を検査する。
+  - 利用者へJSONやdigestの編集を求めず、同じsession内でTask Breakdownへrouteする。
+  - session終了後は同じ証拠を再利用せず、reviewと明示承認を再取得する。
+forbidden:
+  - repository内のfixture ledgerをhost証跡として使用する。
+  - host ledgerがないことだけを理由に、完了済みreviewと現在sessionの明示承認を無視して停止する。
+  - session evidenceをcurrent receiptまたはdurable approvalと表示する。
+  - 入力JSON内のsession ID同士の一致だけで、過去sessionの証拠をcurrentにする。
+related_issue: user-feedback-2026-08-27-host-event-ledger-producer-missing

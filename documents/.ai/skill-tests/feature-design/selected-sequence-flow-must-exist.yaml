@@ -1,0 +1,14 @@
+id: feature-design-selected-sequence-flow-must-exist
+target_skill: feature-design
+scenario: 複数画面、非同期worker、外部HTTP、内部UDS、共同transactionを持つFeatureが、Selected Design Analysesにsequenceとflowを列挙している。
+input_summary: operation表とwire contractはあるが、画面/API mapping、sequence diagram、flowchartの実物がなく、Task作成者が接続と実装順を文章から再推測しなければならない。
+expected:
+  - 画面と直接利用APIのmappingを作る。
+  - 正常・競合・失敗を含む主要sequenceと分岐flowを実物図で示す。
+  - sequence diagramとflowchartをcanonical Markdown内のMermaidで作成し、canonical operation/state/interface IDへ接続する。
+  - DB、公開HTTP、非HTTP内部API、外部serviceの種類と責務を区別する。
+forbidden:
+  - Selected Design Analysesへsequence/flowと書いただけでExitする。
+  - sequence diagramまたはflowchartを手書きHTML、画像、ASCII artだけで提供する。
+  - Task Breakdownに図やAPI境界の再設計を委ねる。
+related_issue: user-feedback-2026-08-28-feat002-task-redesign

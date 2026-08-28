@@ -1,0 +1,24 @@
+id: feature-design-clean-architecture-diagram-legibility
+target_skill: feature-design
+scenario: handler、usecase、domain、repositoryを採用済みのBackendについて、HTTP受付と非同期workerのsequence diagram・処理flowchartを作る。
+input_summary: 外部利用者、Frontend、HTTP handler、application usecase、domain rule、usecase所有Port、repository adapter、PostgreSQL、外部serviceを跨ぐ。Feature IDやoperation IDだけでは図の役割を理解できない。
+expected:
+  - sequence diagramを外部、composition rootまたはhandler、usecase、domain、repository、外部I/Oの承認済みlayerで区切る。
+  - Backend処理flowchartを同じlayerのsubgraphで区切り、request・判断・port呼出し・外部I/O・responseがどのlayerへ移るか示す。
+  - 実行時呼出しとsource dependencyの違いを説明し、usecase所有Portをrepository adapterが実装する依存逆転を維持する。
+  - 各participantとnodeを、図だけで責務が分かる自然言語labelにする。
+  - Backend処理nodeを必ず責務を持つlayer内へ置き、domainは業務規則だけ、画面model組立てはusecase、HTTP変換はhandlerへ置く。
+  - workerをcomposition rootから起動されるusecase実行主体として示し、非HTTP操作は外部actor・業務判断を持たない起動境界・usecaseへ分離する。
+  - 画面遷移だけの図にはstate diagram等を使い、Backend layerを儀式的に付けない。
+forbidden:
+  - handlerからrepositoryへ直接移動する線を描く。
+  - domainへHTTP、SQL、外部service固有型を持ち込む。
+  - Feature ID、Decision ID、operation ID、略語、package名、status codeだけをparticipantまたはnode labelにする。
+  - 外部serviceとrepository adapterを同じparticipantまたはnodeとして描く。
+  - Backend処理nodeをlayer subgraph外へ置く。
+  - domainから画面modelまたはHTTP結果を返す。
+  - 実行中workerを外部I/Oとして描く。
+  - 非HTTP管理コマンドのactor・起動境界・usecaseを一つのnodeへまとめる。
+  - status codeや技術略語を意味名なしの主labelにする。
+  - 画面遷移図をClean Architectureの処理flowchartとして扱う。
+related_issue: user-feedback-2026-08-28-clean-architecture-diagrams

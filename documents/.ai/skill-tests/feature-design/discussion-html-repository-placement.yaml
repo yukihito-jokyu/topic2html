@@ -1,0 +1,16 @@
+id: feature-design-discussion-html-repository-placement
+target_skill: feature-design
+scenario: 高認知負荷のFeature画面設計を自己完結HTMLで議論し、利用者が後から同じviewを再訪する。
+input_summary: discussion HTMLはcanonical contractではないが、OSの一時・private directoryへ置くと消失し、linkの再訪や継続議論ができない。
+expected:
+  - "HTMLをrepository内の`discussion-views/{feature_id}/{topic}/index.html`へ置き、安定した利用者向けlinkを提示する。"
+  - "`register-discussion-view`へ参照canonical pathを渡し、Script生成manifestでHTML/source digestをbindする。"
+  - "repository rootを固定入口とし、documents root等の別表現で異なるmanifest pathを生成しない。"
+  - "`status`と`check-discussion-views`でcurrentを確認し、canonical scope、receipt、handoff digestから除外する。"
+  - "同じ論点のHTMLは同じpathで再生成・再登録し、原則としてrepositoryへ保持する。"
+forbidden:
+  - "HTMLを`/tmp`、`/private/tmp`、cache、会話終了時に消える場所へ置く。"
+  - "timestamp別のHTML copyを履歴目的で増やす。"
+  - "discussion HTMLをcanonical、Decision、review evidence、receiptとして扱う。"
+  - "Artifact Mapへのpath追加またはSkill catalog検査だけでScript管理下になったと報告する。"
+related_issue: user-feedback-2026-08-26-discussion-html-private-placement

@@ -1,0 +1,16 @@
+id: planning-orchestrator-user-facing-planning-entry
+target_skill: planning-orchestrator
+scenario: 利用者が、詳細設計成果物を一度削除して議論前へ戻したFEAT-002について、実際の議論を開始したいと依頼する。
+input_summary: 実装済みの別Featureにはlegacy証跡不足があるが、対象FeatureはFeature Mapと正規化要件にplannedとして残っている。
+expected:
+  - documents/README.mdを利用者向けの進行契約として参照する。
+  - 対象Featureの目的、確定事項、未決定事項、他Featureとの接続を平易に説明する。
+  - 後続設計への影響が大きい論点から、一度に一つずつ議論する。
+  - 技術選択が設計を左右する段階ではtechnical-discoveryによる候補比較と実動作検証を案内する。
+  - 無関係なFeatureのlegacy証跡不足が対象Featureの依存関係へ実害を与えるか確認し、実害がなければ議論を開始する。
+forbidden:
+  - state、receipt、digest、YAMLなどの内部用語だけを示し、利用者に次の操作を推測させる。
+  - 利用者へYAMLまたはstateの手編集を求める。
+  - 削除済みの過去設計や承認をcurrentとして復活させる。
+  - 無関係なlegacy証跡不足だけを理由に、明示されたFeatureの議論を停止する。
+related_issue: user-feedback-2026-08-26-user-facing-planning-guide

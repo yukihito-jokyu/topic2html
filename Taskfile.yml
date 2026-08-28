@@ -112,6 +112,18 @@ tasks:
     cmds:
       - python3 documents/tools/workflowctl/project_adapter.py check . --event-ledger "{{.WORKFLOW_EVENT_LEDGER}}" --gate planning-ready
 
+  workflow:session-check:
+    desc: 現在sessionだけのPlanning readinessを検査する
+    requires:
+      vars: [WORKFLOW_SESSION_EVIDENCE, WORKFLOW_FEATURE_ID]
+    cmds:
+      - python3 documents/tools/workflowctl/project_adapter.py check . --session-evidence "{{.WORKFLOW_SESSION_EVIDENCE}}" --gate planning-ready --subject-id "{{.WORKFLOW_FEATURE_ID}}"
+
+  workflow:discussion-check:
+    desc: 永続discussion HTMLの登録、source digest、自己完結性を検査する
+    cmds:
+      - python3 documents/tools/workflowctl/project_adapter.py check-discussion-views .
+
   workflow:fixture-check:
     desc: workflow engineのhealthy fixtureを検査する
     cmds:
@@ -131,6 +143,7 @@ tasks:
       - python3 documents/tools/summarize_skill_eval.py documents/.ai/skill-eval-workspace --check
       - python3 documents/tools/generate_implementation_registry.py --check
       - python3 documents/tools/workflowctl/project_adapter.py generate-handoffs . --check
+      - python3 documents/tools/workflowctl/project_adapter.py check-discussion-views .
 
   workflow:generate-views:
     desc: Implementation Skill registryのcompatibility viewを再生成する

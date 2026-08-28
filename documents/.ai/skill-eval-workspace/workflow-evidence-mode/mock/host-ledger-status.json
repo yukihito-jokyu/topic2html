@@ -1,0 +1,23 @@
+{
+  "evidence_mode": {
+    "authenticity": "host_supplied",
+    "durability": "durable",
+    "kind": "host_ledger"
+  },
+  "finding_count": 0,
+  "findings": [],
+  "repository": "/workspace/topic2html",
+  "schema_version": 2,
+  "state": {
+    "features": {
+      "FEAT-002": {
+        "approval_evidence": "current_receipt",
+        "current_gate": "task_breakdown_ready",
+        "implementability_review": "current",
+        "next_action": "task_breakdown",
+        "provenance_review": "current",
+        "requires_reconfirmation_after_session": false
+      }
+    }
+  }
+}

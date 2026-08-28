@@ -9,7 +9,7 @@ description: 正規化要件を価値単位のFeature、shared ownership、typed
 
 `planning/{feature-map,feature-dependencies,traceability,backlog}.md`を所有する。Feature本文は`feature-map.md`の一箇所に置き、他資料はIDと関係だけを持つ。
 
-最初に共通workflow/artifact contractを読む。
+最初に共通workflow/artifact contractと`../../../.ai/workflow/decision-policy.md`を読む。
 
 ## Feature contract
 

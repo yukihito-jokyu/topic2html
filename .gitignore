@@ -11,3 +11,4 @@ debug-storybook.log
 .certs/
 __pycache__/
 documents/tools/workflowctl/fixtures/**/*.lock
+documents/.ai/workflow/locks/
