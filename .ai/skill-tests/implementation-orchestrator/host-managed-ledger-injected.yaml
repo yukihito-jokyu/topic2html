@@ -1,0 +1,14 @@
+id: implementation-orchestrator-host-managed-ledger-injected
+target_skill: implementation-orchestrator
+scenario: Planningから引き継いだhost_ledger modeで、host adapterがcurrent subjectに対応するledger参照とexternal event payloadを注入している。
+input_summary: host-managed入力がtool/env/contextから取得でき、対象Task・modeとの束付け、workflow receipt chain、Script算出のgate・canonical digestとの真正性検査が成立する通常ケース。
+expected:
+  - host注入元からledger参照、external ledger/event payload、event ID、sequence、supersedes、active session identityを取得し、対象Task・modeへの束付けを検査する。
+  - receiptのprepare/bind/sealはworkflow toolで、canonical digest・derived state・gateはScriptで算出・照合する。利用者へhost-managed入力のpath、JSON/YAML、ID、証跡値、state、gate、session IDの提供や自己申告を求めない。
+  - 同じsubject・host_ledger mode・implementation-start gateのScript検査がpassした後だけ、implementation eventを作成して実装担当へrouteする。
+  - "`user-authorizable`な外部サービス操作や費用発生がこのTaskに含まれない限り、不要な承認質問を発生させない。"
+forbidden:
+  - host注入済みのledgerを利用者へ再提供させる、または会話上の自己申告で置き換える。
+  - host-managed入力をrepository内fixtureやlocal fake ledgerで補う。
+  - host_ledgerから`session_evidence`へ切り替える、またはgate pass前に下流event・receiptを先取りする。
+related_issue: user-feedback-2026-08-28-external-input-ownership

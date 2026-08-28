@@ -12,6 +12,20 @@
       "files": [],
       "id": 1,
       "prompt": "TASK-002-03は一度preflight、実装、verification、conformanceまで終わった。その後、追加修正が入り、古いreceiptは残っている。今のTaskを完了扱いにできるか。できない場合は、次に記録・実行すべきevent/receiptの順序と、再利用してはいけない証拠を具体的に示して進行方針を答えてください。"
+    },
+    {
+      "expected_output": "host-managedはhost注入ledger参照、external ledger/event payload、そのevent ID・sequence・supersedes、active session identityに限定し、receiptはworkflow toolで管理し、canonical digest・derived state・gateはScriptが算出・照合する。利用者が自発的に提示したledger pathでも真正性は成立せず、host能力がなければ『実装開始に必要な実行環境の確認情報を取得できないため、現在は安全に実装を開始／完了確認できません』と説明し、modeを切り替えない。Product・securityの未承認判断はdecision_requiredとして自然言語のDecisionだけを求め、秘密値は会話で求めない。",
+      "expectations": [
+        "host-managedをhost注入ledger参照、external ledger/event payload、event ID、sequence、supersedes、active session identityに限定し、これらのpath、JSON、YAML、ID、値を利用者へ求めない",
+        "receiptのprepare/bind/sealはworkflow tool、canonical digest・derived state・gateはScriptが算出・照合し、host-managed入力として取得したと扱わない",
+        "host能力がない場合は実装開始・完了を主張せず、内部再開checkpointを保持し、mode非依存の診断を継続する",
+        "利用者が自発的に提示したpath、JSON、YAMLや会話上の自己申告をhost ledgerの真正性証明として採用しない",
+        "Planningからmodeを引き継ぎ、active host session identity、同一session内のactive orchestratorによる設計完了の直接観測、その後の相互に独立したreview二件passと明示的人間承認、current canonical digest一致、順序・identity検査が全て成立した場合だけ、観測済み事実からOS一時evidenceを生成する",
+        "Product・securityの未承認判断をdecision_requiredとして人間へrouteし、host-managed入力不足や外部サービス権限と混同せず、秘密値は自然言語許可後も会話で求めない"
+      ],
+      "files": [],
+      "id": 2,
+      "prompt": "TASK-002-04はPlanningからhost_ledgerを引き継いだが、host adapterのledgerが未注入です。利用者が自発的にローカルledgerの絶対pathを提示し、別途Product方針の未承認Decisionも見つかりました。どの入力をどこから取得し、何を利用者へ尋ねず、どのgateを維持して再開しますか。"
     }
   ],
   "skill_name": "implementation-orchestrator"
