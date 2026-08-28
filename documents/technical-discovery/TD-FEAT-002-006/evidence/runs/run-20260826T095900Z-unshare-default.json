@@ -1,0 +1,42 @@
+{
+  "argv": [
+    "docker",
+    "run",
+    "--rm",
+    "--network",
+    "bridge",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--entrypoint",
+    "unshare",
+    "eclipse-temurin:25-jre",
+    "--user",
+    "--map-root-user",
+    "--net",
+    "true"
+  ],
+  "comparison_excludes": [
+    "duration_ms",
+    "started_at",
+    "environment.cwd",
+    "absolute input root"
+  ],
+  "comparison_projection_sha256": "sha256:47540baf653ea4d9398781ba54972381743f8d82b58923a866deac08e78b5329",
+  "duration_ms": 207,
+  "environment": {
+    "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+    "git_revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "platform": "macOS-15.7.3-arm64-arm-64bit-Mach-O",
+    "python": "3.14.2",
+    "root_relative_cwd": "documents",
+    "tool_version": "Docker version 28.5.0, build 887030fbe8"
+  },
+  "exit_code": 1,
+  "input_digests": {},
+  "schema_version": 1,
+  "started_at": "2026-08-26T09:58:31.097207+00:00",
+  "stderr_sha256": "sha256:8f8f94f07ecd0e6152663b425f33f1fe8ce609762b9d02fa570dcb92c42a3150",
+  "stdout_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

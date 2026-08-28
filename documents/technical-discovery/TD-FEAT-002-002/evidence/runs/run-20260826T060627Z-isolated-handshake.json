@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T060627Z-isolated-handshake",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:06:27.929207Z",
+  "ended_at": "2026-08-26T06:06:27.986852Z",
+  "cwd": "fresh temporary directory",
+  "argv": [
+    "codex-0.145.0", "app-server", "--stdio", "--disable", "code_mode_host",
+    "-c", "analytics.enabled=false", "-c", "agents.enabled=false",
+    "-c", "features.apps=false", "-c", "features.plugins=false",
+    "-c", "approval_policy=\"never\"", "-c", "sandbox_mode=\"read-only\""
+  ],
+  "runtime": {
+    "codex_cli": "0.145.0",
+    "go": "go1.26.6 darwin/arm64",
+    "os_arch": "darwin/arm64"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "probe_sha256": "sha256:75cd774ff1c2f8bda82763ad213345cd97df282f10586d1d42457176cd3c5ccd",
+    "codex_binary_sha256": "sha256:1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+    "credential_environment": "API key、access token、auth socketを除外",
+    "state": "fresh temporary CODEX_HOME/CODEX_SQLITE_HOME; run後削除"
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:f7c17c30f221ed989dd4926503d12afdedf086673a88d17b25c44c3ca8e6e28c",
+  "stderr_sha256": "sha256:a3ace83ea0338934fd56160539f8b76b8e790c3f2909182a58d033a1c8594cd7",
+  "observations": {
+    "pre_initialize_request": "Not initialized",
+    "initialize": "success",
+    "remote_control_notification": "optOutNotificationMethodsにより非出力",
+    "stderr": "stdin close後のdisconnected connection warningのみ"
+  }
+}

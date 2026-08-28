@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-08-26",
+  "sources": [
+    {
+      "url": "https://learn.chatgpt.com/docs/app-server",
+      "claims": [
+        "app-server command and WebSocket transport are experimental and unsupported for production workloads",
+        "job automation and CI should use Codex SDK",
+        "stdio transport uses JSONL"
+      ]
+    },
+    {
+      "url": "https://learn.chatgpt.com/docs/codex-sdk",
+      "claims": [
+        "TypeScript SDK requires server-side Node.js 18 or later",
+        "Python SDK controls local Codex app-server over JSON-RPC"
+      ]
+    },
+    {
+      "url": "https://learn.chatgpt.com/docs/config-file/environment-variables",
+      "claims": [
+        "CODEX_HOME isolates config, auth, logs, sessions, skills and state",
+        "CODEX_SQLITE_HOME selects SQLite-backed state location"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "discovery_id": "TD-FEAT-002-004",
+  "runs": [
+    {
+      "path": "evidence/runs/run-20260826T082301Z-source-review.json",
+      "status": "invalidated",
+      "reason": "Initial evidence used summarized argv and was not used for the conclusion."
+    },
+    {
+      "path": "evidence/runs/run-20260826T083552Z-source-review-v2.json",
+      "status": "current",
+      "supersedes": "run-20260826T082301Z-source-review"
+    }
+  ],
+  "primary_sources": [
+    {
+      "title": "LiteLLM AI Gateway (Proxy)",
+      "url": "https://docs.litellm.ai/docs/simple_proxy"
+    },
+    {
+      "title": "LiteLLM Z.AI provider",
+      "url": "https://docs.litellm.ai/docs/providers/zai"
+    },
+    {
+      "title": "LiteLLM background Responses polling bug #36275",
+      "url": "https://github.com/BerriAI/litellm/issues/36275"
+    },
+    {
+      "title": "LiteLLM v1.94.1 release",
+      "url": "https://github.com/BerriAI/litellm/releases/tag/v1.94.1"
+    }
+  ]
+}

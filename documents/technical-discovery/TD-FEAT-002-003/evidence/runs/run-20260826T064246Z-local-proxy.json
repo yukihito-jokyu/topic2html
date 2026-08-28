@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T064246Z-local-proxy",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:42:46.400627Z",
+  "ended_at": "2026-08-26T06:42:49.698103Z",
+  "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+  "argv": ["go", "run", "technical-discovery/TD-FEAT-002-003/probe/proxy_probe.go"],
+  "runtime": {
+    "litellm": "1.94.1",
+    "python": "3.14.2",
+    "go": "go1.26.6 darwin/arm64",
+    "provider": "localhost fake Z.AI Chat Completions API"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "probe_sha256": "sha256:37aacf245d0f14cc877d9c4a51e258ef92d7d1ac4e5781c0613795d02d716d1e",
+    "environment": "explicit allowlist with synthetic ZAI_API_KEY and synthetic sk-prefixed LITELLM_MASTER_KEY",
+    "network": "localhost only; no real Z.AI request",
+    "observed_output": "observed-20260826T064246Z-local-proxy.json"
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:efc2af28b3677564d89a785c088d11277248d911259c3ebc60c695dac7df684d",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observations": {
+    "proxy_ready": true,
+    "wrong_client_key_reached_upstream": false,
+    "provider_auth_correct": true,
+    "provider_model": "glm-5",
+    "non_stream": "passed",
+    "stream": "passed",
+    "upstream_cancel": "passed",
+    "rate_limit_status": 429,
+    "rate_limit_upstream_requests": 3,
+    "provider_error_detail_propagated": true,
+    "secret_or_content_in_proxy_logs": false
+  }
+}

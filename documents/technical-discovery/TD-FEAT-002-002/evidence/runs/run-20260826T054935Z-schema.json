@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T054935Z-schema",
+  "execution_identity": "codex:/root",
+  "observed_at": "2026-08-26T05:49:35Z",
+  "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+  "argv": [
+    "codex",
+    "app-server",
+    "generate-json-schema",
+    "--out",
+    "/private/tmp/topic2html-td-feat-002-002/stable"
+  ],
+  "additional_argv": [
+    "codex",
+    "app-server",
+    "generate-json-schema",
+    "--experimental",
+    "--out",
+    "/private/tmp/topic2html-td-feat-002-002/experimental"
+  ],
+  "runtime": {
+    "codex_cli": "0.145.0",
+    "os_arch": "darwin/arm64"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "exit_code": 0,
+  "outputs": {
+    "stable_file_count": 273,
+    "experimental_file_count": 347,
+    "stable_aggregate_sha256": "sha256:b6ec47c51bef8a6857dd9435f9919a43ba6616a5a9e3ab25087451cbc93d9f06",
+    "stable_v2_aggregate_sha256": "sha256:9384f8510d827ea1c814d54a6e9723e0eb7a969763a6ec887dfa85a8530a32a3",
+    "experimental_aggregate_sha256": "sha256:1f66700d1cc3de4a5004e5614a6098878b405c7e7c5f8c9be97fc900d0ad6c68",
+    "experimental_v2_aggregate_sha256": "sha256:ce1b07943754ebc81d39ff0cfa4b80cd05088121755e60843a6a709d8051ade8"
+  },
+  "stream_retention": "schema生成時のstdoutとstderrは保存していない。採用判断は生成物のdigestとschema内容に限定する"
+}

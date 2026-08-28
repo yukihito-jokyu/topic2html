@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T062217Z-isolated-handshake-strict",
+  "supersedes": "run-20260826T061742Z-isolated-handshake-hardened",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:22:17.186088Z",
+  "ended_at": "2026-08-26T06:22:17.399416Z",
+  "cwd": "fresh temporary directory",
+  "argv_ref": "probe/isolated_handshake.go",
+  "runtime": {"codex_cli": "0.145.0", "go": "go1.26.6 darwin/arm64"},
+  "repository": {"revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f", "dirty": true, "untracked": true},
+  "inputs": {
+    "probe_sha256": "sha256:689a87764212e0cd30f6b0ca016fd0bec00d080170ae0f7c1bfe0de1e40edfce",
+    "codex_binary_sha256": "sha256:1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+    "environment": "explicit allowlist without credentials or auth sockets",
+    "state": "fresh temporary state; run後削除",
+    "strict_config": true
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:052d6db1ff70d20f1aa9a55422166c197b6cd45fc58b7679592b7a6a8c23fdb8",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observations": {
+    "pre_initialize_rejected": true,
+    "initialize_succeeded": true,
+    "remote_control_notification_seen": false,
+    "sensitive_metadata_seen": false,
+    "raw_stream_persisted": false
+  }
+}

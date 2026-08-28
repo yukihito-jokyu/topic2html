@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "go",
+    "run",
+    "technical-discovery/TD-FEAT-002-007/probe/compare_proxy.go"
+  ],
+  "comparison_excludes": [
+    "duration_ms",
+    "started_at",
+    "environment.cwd",
+    "absolute input root"
+  ],
+  "comparison_projection_sha256": "sha256:42cdbafc352ed04a05a9664b30e4ab1b0cfc3c444e21340b2ddf164fefab839f",
+  "duration_ms": 13726,
+  "environment": {
+    "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+    "git_revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "platform": "macOS-15.7.3-arm64-arm-64bit-Mach-O",
+    "python": "3.14.2",
+    "root_relative_cwd": "documents",
+    "tool_version": "flag provided but not defined: -version"
+  },
+  "exit_code": 0,
+  "input_digests": {
+    "technical-discovery/TD-FEAT-002-003/probe/proxy_probe.go": "sha256:37aacf245d0f14cc877d9c4a51e258ef92d7d1ac4e5781c0613795d02d716d1e",
+    "technical-discovery/TD-FEAT-002-007/probe/compare_proxy.go": "sha256:2316937860a87780b12b7fdeee79c01a649afc96bf2f67f0aa459f5a852813e2"
+  },
+  "schema_version": 1,
+  "started_at": "2026-08-26T10:30:23.172507+00:00",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout_sha256": "sha256:f03ebc993268cf559a64658214033f183304799e60578c9174f517a75dcbc0dc"
+}

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T095745Z-nu-sidecar",
+  "execution_identity": "codex:/root",
+  "runtime": {
+    "docker_client": "28.5.0",
+    "docker_engine": "28.4.0",
+    "linux_kernel": "6.8.0-64-generic",
+    "architecture": "linux/arm64",
+    "base_image": "eclipse-temurin@sha256:f9e65324a37f28209ce7dd0e5149a7aa954520ed936fb87813cf6ded2400a112",
+    "java": "25.0.4+7",
+    "vnu": "26.8.23 (9b5b796)",
+    "vnu_jar_sha256": "sha256:5d9cca4d2067a0124f1c8ba73c37c03952f87ebf869fa156aef11840f4647067"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "sidecar_configuration": {
+    "network_mode": "none",
+    "read_only_root": true,
+    "cap_drop": ["ALL"],
+    "security_options": ["no-new-privileges"],
+    "user": "65532:65532",
+    "pids_limit": 128,
+    "memory_bytes": 805306368,
+    "published_ports": 0,
+    "writable_mounts": ["/run/topic2html", "/tmp tmpfs"],
+    "application_environment_names": []
+  },
+  "observations": [
+    {
+      "name": "parallel-valid-near-1m-1",
+      "input_bytes": 1048560,
+      "exit_code": 0,
+      "stdout_sha256": "sha256:e0092015f0c7d769b67f0deb146e7e526da36cd88d4766331862523ec136a17b",
+      "stderr_bytes": 0,
+      "duration_ms": 3353
+    },
+    {
+      "name": "parallel-valid-near-1m-2",
+      "input_bytes": 1048560,
+      "exit_code": 0,
+      "stdout_sha256": "sha256:e0092015f0c7d769b67f0deb146e7e526da36cd88d4766331862523ec136a17b",
+      "stderr_bytes": 0,
+      "duration_ms": 3357
+    },
+    {
+      "name": "sidecar-egress",
+      "result": "blocked",
+      "exception": "SocketException"
+    },
+    {
+      "name": "child-timeout",
+      "killed": true,
+      "waited": true
+    },
+    {
+      "name": "request-namespace-without-capability",
+      "exit_code": 1,
+      "result": "Operation not permitted"
+    }
+  ],
+  "raw_evidence": [
+    "evidence/runs/run-20260826T095745Z-nu-sidecar.json",
+    "evidence/runs/run-20260826T095900Z-unshare-default.json"
+  ]
+}

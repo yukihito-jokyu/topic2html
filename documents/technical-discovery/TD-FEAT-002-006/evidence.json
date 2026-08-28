@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "discovery_id": "TD-FEAT-002-006",
+  "current_runs": [
+    {
+      "run_id": "run-20260826T095745Z-nu-sidecar",
+      "path": "evidence/runs/run-20260826T095745Z-nu-sidecar.json",
+      "sha256": "sha256:3cc67d87008c0d03dbcd113043214388294e042733b6ab485e33de3c025f2a07",
+      "bytes": 1560,
+      "status": "current"
+    },
+    {
+      "run_id": "run-20260826T095900Z-unshare-default",
+      "path": "evidence/runs/run-20260826T095900Z-unshare-default.json",
+      "sha256": "sha256:f939a02055a9e4f4d7affbf754c580e4730c453ed766e81aef616a6e52f28e72",
+      "bytes": 1187,
+      "status": "current"
+    }
+  ],
+  "observations": [
+    {
+      "path": "evidence/runtime-observations.json",
+      "sha256": "sha256:c0dddba981e01e6dfedf738895405d94080d1ba25109c0f8722e44ede4f222fd",
+      "bytes": 2029
+    }
+  ],
+  "sources": [
+    {
+      "path": "evidence/official-sources.json",
+      "sha256": "sha256:1b539ea81a14b344ec764b156288d997d6bea95229e339b29bdfa73fc70b0ff8",
+      "bytes": 693
+    }
+  ],
+  "probes": [
+    {
+      "path": "probe/NuSidecarProbe.java",
+      "sha256": "sha256:281de2f4f2152171c7647a99c39ccd18beefa5822077399fb232f53c105fb368",
+      "bytes": 5879
+    }
+  ],
+  "assertions": {
+    "same_container_child_network_isolation": false,
+    "unshare_without_backend_privilege": false,
+    "network_none_sidecar_uds": true,
+    "parallel_near_1m_under_5s": true,
+    "sidecar_egress_blocked": true,
+    "timeout_process_reaped": true,
+    "backend_runtime_socket_required": false
+  }
+}

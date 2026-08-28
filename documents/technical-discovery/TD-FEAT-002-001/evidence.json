@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "discovery_id": "TD-FEAT-002-001",
+  "runs": [
+    "evidence/runs/run-20260826T053148Z-xnet.json",
+    "evidence/runs/run-20260826T053153Z-vnu.json",
+    "evidence/runs/run-20260826T053154Z-vnu-repeat.json"
+  ],
+  "fixture_sha256": {
+    "invalid-code-fence.html": "f46658ee1db41c6e0e820cad8aa5997117dd48b95c9b8ef31f614078927c10d1",
+    "invalid-duplicate-attribute.html": "8158d0bdb65dfdf75e08f50ea96561fe5c8a28a5ed5a87fac464c4fc117d4d0f",
+    "invalid-empty-body.html": "fc5687d938459b0512c5d988403d6930eab5355b783418c75c8e90139d17d578",
+    "invalid-empty-title.html": "3b8d9d0f2a246c802adb38bb5c62a8cfd5c7ffeaae25e2f39da0bec300d0c330",
+    "invalid-fragment.html": "d6ff56960b49041b0099e4225baf880a23f12d9c4b865f690fff4a8e75dedaae",
+    "invalid-misnested.html": "b009f12199f6e29523d795809e1d56789df1c9a4d1bbec48d380c09ed69dfc2a",
+    "invalid-missing-doctype.html": "00de79401592ab7d376cefe819882a4fb785f664912feca4d352ad38108d94a7",
+    "invalid-preamble.html": "ac708b61ab0bd95b49bb80b5376cb6c111f61f5012979277d8c9e2b7135a221b",
+    "invalid-unclosed-comment.html": "f8c27c0a6bac05905401723848825ddf87ffadb6da1a5a3433f24ebe25572c03",
+    "valid-format-only.html": "4dc5861d1106f2197bf2cc3fec95e5aafea0fe686fc7f330307b55733a2e1307",
+    "valid-interactive.html": "efc88e216165825c4caa67ca38c0472c16daa9e79485315005a14bab9e63ac54",
+    "valid-minimal.html": "be83875341f098fb816667e287b572625a4c399371d1902f8870e158707e618a"
+  },
+  "observations": {
+    "xnet_html": {
+      "parsed_files": 12,
+      "parse_errors": 0,
+      "utf8_true": 12,
+      "result": "invalidを含む全fixtureでParse errorなし"
+    },
+    "nu_html_checker": {
+      "reported_error_files": [
+        "invalid-code-fence.html",
+        "invalid-duplicate-attribute.html",
+        "invalid-empty-title.html",
+        "invalid-fragment.html",
+        "invalid-misnested.html",
+        "invalid-missing-doctype.html",
+        "invalid-preamble.html",
+        "invalid-unclosed-comment.html",
+        "valid-format-only.html"
+      ],
+      "no_error_files": [
+        "invalid-empty-body.html",
+        "valid-interactive.html",
+        "valid-minimal.html"
+      ],
+      "non_parse_conformance_example": "valid-format-only.htmlはimgのalt属性欠落でerror",
+      "deterministic_repeat": true
+    }
+  }
+}
+

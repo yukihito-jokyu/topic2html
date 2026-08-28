@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T053148Z-xnet",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T05:31:48.484068Z",
+  "ended_at": "2026-08-26T05:31:48.690069Z",
+  "cwd": "/Users/yukihito/Documents/github_projects/topic2html/backend",
+  "argv": [
+    "go",
+    "run",
+    "/Users/yukihito/Documents/github_projects/topic2html/documents/technical-discovery/TD-FEAT-002-001/probe/xnet_parse.go",
+    "/Users/yukihito/Documents/github_projects/topic2html/documents/technical-discovery/TD-FEAT-002-001/fixtures"
+  ],
+  "runtime": {
+    "go": "go1.26.6 darwin/arm64",
+    "golang.org/x/net": "v0.58.0"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "probe_sha256": "sha256:26afb44f97bc9755f4a3e58b1f9d18fa356aa2c0ce9572d17d23d62750465f0e",
+    "fixture_checksums_ref": "../../evidence.json"
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:62a1eb38b7f46fe487484cc068b6cfb04009b9953f0268b80fd1894bae73d26a",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout_ref": "../../evidence.json#xnethtml観測",
+  "stderr": ""
+}

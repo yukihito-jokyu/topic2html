@@ -1,0 +1,26 @@
+{
+  "litellm_version": "1.94.1",
+  "local_cost_map": true,
+  "models": {
+    "zai/glm-5": {
+      "provider": "zai",
+      "model_info_available": true,
+      "mode": "chat",
+      "max_input_tokens": 200000,
+      "max_output_tokens": 128000,
+      "input_cost_per_token": 0.000001,
+      "output_cost_per_token": 0.0000032,
+      "supports_stream": true,
+      "supports_function_calling": true,
+      "supports_prompt_caching": true,
+      "supports_reasoning": true,
+      "supported_openai_params": ["max_tokens", "stream", "stream_options", "temperature", "top_p", "stop", "tools", "tool_choice", "thinking"]
+    },
+    "zai/glm-5.1": {
+      "provider": "zai",
+      "model_info_available": false,
+      "supported_openai_params": ["max_tokens", "stream", "stream_options", "temperature", "top_p", "stop", "tools", "tool_choice"]
+    }
+  },
+  "runtime_observation": "thinking is advertised for zai/glm-5, but a fixed thinking object caused AsyncCompletions.create() incompatibility in the proxy probe; it is excluded from the adopted baseline"
+}

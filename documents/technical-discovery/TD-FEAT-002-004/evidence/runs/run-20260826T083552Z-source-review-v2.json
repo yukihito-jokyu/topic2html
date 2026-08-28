@@ -1,0 +1,128 @@
+{
+  "run_id": "run-20260826T083552Z-source-review-v2",
+  "supersedes_run": "run-20260826T082301Z-source-review",
+  "supersession_reason": "The initial run used summarized argv and was later found unsuitable as reproducible evidence. This run re-executes exact commands under a new append-only identity.",
+  "started_at": "2026-08-26T08:35:52Z",
+  "ended_at": "2026-08-26T08:36:13Z",
+  "execution_identity": "codex-technical-discovery",
+  "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+  "repository_revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+  "repository_dirty": true,
+  "repository_untracked": true,
+  "runtime": {
+    "os": "Darwin 24.6.0 arm64",
+    "python": "3.14.2",
+    "go": "go1.26.6 darwin/arm64",
+    "litellm": "1.94.1"
+  },
+  "commands": [
+    {
+      "environment": ["LITELLM_LOCAL_MODEL_COST_MAP=True"],
+      "argv": [
+        "/private/tmp/topic2html-litellm-1.94.1/bin/python",
+        "-c",
+        "from importlib.metadata import version; from litellm.utils import ProviderConfigManager; print(\"version=\" + version(\"litellm\")); print(\"zai_responses_config=\" + repr(ProviderConfigManager.get_provider_responses_api_config(model=\"glm-5\", provider=\"zai\")))"
+      ],
+      "exit_code": 0,
+      "stdout": "version=1.94.1\nzai_responses_config=None\n",
+      "stdout_checksum": "sha256:55415a0722daf1180b493c0142ef2b03d8fe5dfa45ed90818b603a216de28b01",
+      "stderr": "",
+      "stderr_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "rg",
+        "-n",
+        "-i",
+        "idempotency[_-]?key|idempotency-key|Idempotency-Key",
+        "/private/tmp/topic2html-litellm-1.94.1/lib/python3.14/site-packages/litellm",
+        "-g",
+        "*.py",
+        "-g",
+        "!proxy/_experimental/**",
+        "-g",
+        "!proxy/management_endpoints/**"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stdout_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "",
+      "stderr_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "interpretation_guard": "No matching data-plane Python source was found; absence is not a universal proof for undocumented external components."
+    },
+    {
+      "argv": [
+        "sed",
+        "-n",
+        "1214,1222p",
+        "/private/tmp/topic2html-litellm-1.94.1/lib/python3.14/site-packages/litellm/proxy/common_request_processing.py"
+      ],
+      "exit_code": 0,
+      "stdout": "            and self.data[\"model\"] in user_api_key_dict.aliases\n        ):\n            self.data[\"model\"] = user_api_key_dict.aliases[self.data[\"model\"]]\n\n        self.data[\"litellm_call_id\"] = request.headers.get(\"x-litellm-call-id\", str(uuid.uuid4()))\n        DDSpanTagger.tag_call_id(self.data.get(\"litellm_call_id\"))\n        DDSpanTagger.tag_request(\n            user_api_key_dict=user_api_key_dict,\n            requested_model=self.data.get(\"model\"),\n",
+      "stdout_checksum": "sha256:a0ca17507a2bb4a6262592a3118b0fd29d304f12f51d5bc6fd77fa2ab0aead40",
+      "stderr": "",
+      "stderr_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "sed",
+        "-n",
+        "13318,13338p",
+        "/private/tmp/topic2html-litellm-1.94.1/lib/python3.14/site-packages/litellm/proxy/proxy_server.py"
+      ],
+      "exit_code": 0,
+      "stdout": "\n        if llm_router is None:\n            raise HTTPException(status_code=500, detail={\"error\": CommonProxyErrors.no_llm_router.value})\n\n        response = await llm_router.schedule_acompletion(**data)\n\n        if \"stream\" in data and data[\"stream\"] is True:  # use generate_responses to stream responses\n            return StreamingResponse(\n                async_data_generator(\n                    user_api_key_dict=user_api_key_dict,\n                    response=response,\n                    request_data=data,\n                    request=request,\n                ),\n                media_type=\"text/event-stream\",\n            )\n\n        fastapi_response.headers.update({\"x-litellm-priority\": str(data[\"priority\"])})\n        return response\n    except Exception as e:\n        await proxy_logging_obj.post_call_failure_hook(\n",
+      "stdout_checksum": "sha256:ac3cceaea0fa8cf12024985fe2e1a055f4c090d35e8eefc54120b8ebec3f252f",
+      "stderr": "",
+      "stderr_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "rg",
+        "-n",
+        "generate_polling_id|create_initial_state|asyncio\\.create_task|return initial_state",
+        "/private/tmp/topic2html-litellm-1.94.1/lib/python3.14/site-packages/litellm/proxy/response_api_endpoints/endpoints.py"
+      ],
+      "exit_code": 0,
+      "stdout": "156:        polling_id = ResponsePollingHandler.generate_polling_id()\n159:        initial_state = await polling_handler.create_initial_state(\n167:        asyncio.create_task(\n191:        return initial_state\n",
+      "stdout_checksum": "sha256:9ae04283bc5e5957404a3df0ac7a3d33c96f5e8d06c6a16e012efc6158dde8e5",
+      "stderr": "",
+      "stderr_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "argv": [
+        "sed",
+        "-n",
+        "228,238p",
+        "/private/tmp/topic2html-litellm-1.94.1/lib/python3.14/site-packages/litellm/proxy/response_polling/polling_handler.py"
+      ],
+      "exit_code": 0,
+      "stdout": "    async def cancel_polling(self, polling_id: str) -> bool:\n        \"\"\"\n        Cancel a polling request\n\n        Following OpenAI Response object format for cancelled status\n        \"\"\"\n        await self.update_state(\n            polling_id=polling_id,\n            status=\"cancelled\",\n        )\n        return True\n",
+      "stdout_checksum": "sha256:c30e3a24a213c8748f16bdbd4e4364adbc7db426f983da03179d99d88c8f06c2",
+      "stderr": "",
+      "stderr_checksum": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "input_checksums": {
+    "response_api_endpoints/endpoints.py": "sha256:c300a4d380f0f2344730d813f47e1d0ee22d415a4c2e20d3f2397e4e2f6f4801",
+    "response_polling/polling_handler.py": "sha256:cfc87710830061f1320a642299e464e0d6c5a90f4a7a4c1b82cea7aad7ecc16c",
+    "response_polling/background_streaming.py": "sha256:c658229f1c1acc6ed1119d5ce9d037a2ed986bfc6707c98415486ccae0154976",
+    "proxy/common_request_processing.py": "sha256:7d390292cdb427289418a84d409905650eb787afb4cf97ac50f003dc0d29cd7e",
+    "proxy/proxy_server.py": "sha256:e46c735032a21fa0b381399de53e85ebf4d601bf89dab6b36ea71885a3b1832c"
+  },
+  "facts": {
+    "zai_native_responses_config": false,
+    "polling_id_generated_by_proxy": true,
+    "polling_state_uses_redis_ttl": true,
+    "generation_runs_in_process_asyncio_task": true,
+    "client_idempotency_key_handler_found": false,
+    "client_settable_call_id_found": true,
+    "queue_endpoint_awaits_completion": true,
+    "polling_cancel_updates_state_only": true
+  },
+  "limitations": [
+    "No Redis-backed runtime probe was executed.",
+    "No real Z.AI request was executed.",
+    "Proxy restart behavior is inferred from version-fixed source and requires a runtime gate before adoption."
+  ]
+}

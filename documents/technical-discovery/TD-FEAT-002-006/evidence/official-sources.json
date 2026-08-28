@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "assertions": [
+        "Docker --network none creates only a loopback device and isolates the container networking stack."
+      ],
+      "publisher": "Docker",
+      "retrieved_at": "2026-08-26",
+      "title": "None network driver",
+      "url": "https://docs.docker.com/engine/network/drivers/none/"
+    },
+    {
+      "assertions": [
+        "Docker run supports dropping Linux capabilities and documents the security impact of privileged execution."
+      ],
+      "publisher": "Docker",
+      "retrieved_at": "2026-08-26",
+      "title": "Running containers",
+      "url": "https://docs.docker.com/engine/containers/run/"
+    }
+  ]
+}

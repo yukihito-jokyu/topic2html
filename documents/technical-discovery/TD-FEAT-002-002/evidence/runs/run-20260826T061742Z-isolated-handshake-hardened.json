@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T061742Z-isolated-handshake-hardened",
+  "supersedes": "run-20260826T060627Z-isolated-handshake",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:17:42.666215Z",
+  "ended_at": "2026-08-26T06:17:42.889695Z",
+  "cwd": "fresh temporary directory",
+  "argv_ref": "probe/isolated_handshake.go",
+  "runtime": {
+    "codex_cli": "0.145.0",
+    "go": "go1.26.6 darwin/arm64",
+    "os_arch": "darwin/arm64"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "probe_sha256": "sha256:e5d98baca435e07d483fd9377ae6cce0a1d31d2b26c8a75d6f9926ef1b65ca68",
+    "codex_binary_sha256": "sha256:1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+    "environment": "explicit allowlist without credentials or auth sockets",
+    "state": "fresh temporary CODEX_HOME/CODEX_SQLITE_HOME; run後削除"
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:79763dd87d1c221bf79ddcc36058eef9e22e22c68dda7f1b323d546bac15e118",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observations": {
+    "stdout_line_count": 3,
+    "pre_initialize_rejected": true,
+    "initialize_succeeded": true,
+    "remote_control_notification_seen": false,
+    "sensitive_metadata_seen": false,
+    "raw_stream_persisted": false
+  }
+}

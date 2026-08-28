@@ -1,0 +1,49 @@
+{
+  "litellm_version": "1.97.0",
+  "models": {
+    "zai/glm-4.7": {
+      "max_input_tokens": 200000,
+      "max_output_tokens": 128000,
+      "status": "mapped",
+      "supported_openai_params": [
+        "max_tokens",
+        "stream",
+        "stream_options",
+        "temperature",
+        "top_p",
+        "stop",
+        "tools",
+        "tool_choice",
+        "thinking"
+      ]
+    },
+    "zai/glm-5": {
+      "max_input_tokens": 200000,
+      "max_output_tokens": 128000,
+      "status": "mapped",
+      "supported_openai_params": [
+        "max_tokens",
+        "stream",
+        "stream_options",
+        "temperature",
+        "top_p",
+        "stop",
+        "tools",
+        "tool_choice",
+        "thinking"
+      ]
+    },
+    "zai/glm-5-turbo": {
+      "error_type": "Exception",
+      "status": "unmapped"
+    },
+    "zai/glm-5.1": {
+      "error_type": "Exception",
+      "status": "unmapped"
+    },
+    "zai/glm-5.3": {
+      "error_type": "Exception",
+      "status": "unmapped"
+    }
+  }
+}

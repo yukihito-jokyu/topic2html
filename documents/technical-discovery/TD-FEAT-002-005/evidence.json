@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "discovery_id": "TD-FEAT-002-005",
+  "current_runs": [
+    {
+      "run_id": "run-20260826T090043Z-nu-process",
+      "path": "evidence/runs/run-20260826T090043Z-nu-process.json",
+      "sha256": "sha256:e95a56c3fdc19d73315e6ead148d774d3c48ae5a2d59c9b90803ddc86a947bd0",
+      "bytes": 5540,
+      "status": "current"
+    }
+  ],
+  "sources": [
+    {
+      "path": "evidence/official-sources.json",
+      "sha256": "sha256:3c388849a944015847ca156d9ea7c43145fb84a223049ca21fc966c365d934b4",
+      "bytes": 970
+    }
+  ],
+  "probes": [
+    {
+      "path": "probe/nu_boundary.go",
+      "sha256": "sha256:8445193321988b87fb50346d5e0f4c438fd18b5c23c6dab4c00426a39eeb278f",
+      "bytes": 5442
+    }
+  ],
+  "assertions": {
+    "valid_1m_under_5s": true,
+    "invalid_distinguishable": true,
+    "parallel_1m_under_10s": true,
+    "timeout_process_reaped": true,
+    "stdin_without_temp_file": true
+  }
+}

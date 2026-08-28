@@ -1,0 +1,21 @@
+{
+  "observed_at": "2026-08-26",
+  "sources": [
+    {
+      "claim": "GLM Coding Plan quota may not be used from a user's own applications, bots, websites, SaaS products, or other systems unless a separate written agreement with Z.AI exists.",
+      "url": "https://docs.z.ai/legal-agreement/subscription-terms"
+    },
+    {
+      "claim": "The Coding Plan OpenAI Chat Completions base URL is https://api.z.ai/api/coding/paas/v4; incorrect endpoint selection will not use subscription quota.",
+      "url": "https://docs.z.ai/devpack/tool/others"
+    },
+    {
+      "claim": "Current Coding Plan models are GLM-5.3, GLM-5-Turbo, and GLM-4.7; requests for GLM-5.2 or GLM-5.1 are automatically routed to GLM-5.3.",
+      "url": "https://docs.z.ai/devpack/overview"
+    },
+    {
+      "claim": "The Z.AI general API base URL is https://api.z.ai/api/paas/v4, and GLM-5 is available through Chat Completions with up to 131072 output tokens.",
+      "url": "https://docs.z.ai/api-reference/llm/chat-completion"
+    }
+  ]
+}

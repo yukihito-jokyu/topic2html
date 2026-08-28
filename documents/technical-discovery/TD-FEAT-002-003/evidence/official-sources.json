@@ -1,0 +1,35 @@
+{
+  "retrieved_at": "2026-08-26",
+  "sources": [
+    {
+      "title": "LiteLLM Z.AI provider",
+      "url": "https://docs.litellm.ai/docs/providers/zai",
+      "supports": ["zai/ provider prefix", "ZAI_API_KEY", "proxy model alias configuration", "streaming example"]
+    },
+    {
+      "title": "LiteLLM documentation",
+      "url": "https://docs.litellm.ai/",
+      "supports": ["OpenAI-compatible proxy endpoint", "streaming", "exception mapping"]
+    },
+    {
+      "title": "Z.AI quick start",
+      "url": "https://docs.z.ai/guides/overview/quick-start",
+      "supports": ["general API endpoint", "separation from Coding Plan endpoint", "GLM chat completion example"]
+    },
+    {
+      "title": "Z.AI chat completion API",
+      "url": "https://docs.z.ai/api-reference/llm/chat-completion",
+      "supports": ["current model family", "stream and non-stream contracts", "usage response"]
+    },
+    {
+      "title": "Z.AI GLM-5",
+      "url": "https://docs.z.ai/guides/llm/glm-5",
+      "supports": ["GLM-5 capability", "streaming", "thinking capability"]
+    },
+    {
+      "title": "LiteLLM GitHub repository",
+      "url": "https://github.com/BerriAI/litellm",
+      "supports": ["self-hosted proxy", "core MIT license boundary"]
+    }
+  ]
+}

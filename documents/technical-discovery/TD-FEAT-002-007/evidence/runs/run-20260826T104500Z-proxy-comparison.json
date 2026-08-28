@@ -1,0 +1,42 @@
+{
+  "argv": [
+    "go",
+    "run",
+    "technical-discovery/TD-FEAT-002-007/probe/compare_proxy.go"
+  ],
+  "comparison_excludes": [
+    "duration_ms",
+    "started_at",
+    "ended_at",
+    "environment.cwd",
+    "absolute input root"
+  ],
+  "comparison_projection_sha256": "sha256:ab1e7cce73e900b4deb386d423cbb1c80fca4cb3723df7724abf3746e1f80391",
+  "duration_ms": 24639,
+  "ended_at": "2026-08-26T10:45:26.262285+00:00",
+  "environment": {
+    "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+    "execution_identity": {
+      "effective_uid": 501,
+      "uid": 501,
+      "user": "yukihito"
+    },
+    "git_dirty": true,
+    "git_revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "git_status_sha256": "sha256:22580756407e08426b72cf796497e54ea1855edaca5826bc87ea6f4293cc9409",
+    "git_untracked": true,
+    "platform": "macOS-15.7.3-arm64-arm-64bit-Mach-O",
+    "python": "3.14.2",
+    "root_relative_cwd": "documents",
+    "tool_version": "go version go1.26.6 darwin/arm64"
+  },
+  "exit_code": 0,
+  "input_digests": {
+    "technical-discovery/TD-FEAT-002-003/probe/proxy_probe.go": "sha256:37aacf245d0f14cc877d9c4a51e258ef92d7d1ac4e5781c0613795d02d716d1e",
+    "technical-discovery/TD-FEAT-002-007/probe/compare_proxy.go": "sha256:b643c487c5ea45b442a2a4cbde154a4f32bf9edcf2d857577e1bcaec32cd920e"
+  },
+  "schema_version": 1,
+  "started_at": "2026-08-26T10:45:01.684641+00:00",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout_sha256": "sha256:592c0c9832fc3b7cd2c931e6f54cf6cada831538c64df88aea1bf867a38ef151"
+}

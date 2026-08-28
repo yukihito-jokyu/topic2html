@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T060619Z-mock-cancel",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:06:19.241457Z",
+  "ended_at": "2026-08-26T06:06:19.315120Z",
+  "cwd": "fresh temporary directory",
+  "argv": ["go", "run", "technical-discovery/TD-FEAT-002-002/probe/mock_turn.go", "--mode", "cancel"],
+  "runtime": {
+    "codex_cli": "0.145.0",
+    "go": "go1.26.6 darwin/arm64",
+    "provider": "localhost fake Responses API"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "probe_sha256": "sha256:ccce2cc5b72acbd1d13cfcbec46ce0af856019e14f15a4d6f4c46fd519c101be",
+    "codex_binary_sha256": "sha256:1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+    "credential_environment": "API key、access token、auth socketを除外",
+    "state": "fresh temporary CODEX_HOME/CODEX_SQLITE_HOME; run後削除"
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:08a75d12212dc21032825fe68d2504bf9e8cd0f2c6530ab57aa18dff370fd66f",
+  "stderr_sha256": "sha256:43ea8da3f07531b5ad82aeab36be2bca6d726fb050bd44d8cf4398e670f643c6",
+  "observations": {
+    "provider_request_count": 1,
+    "provider_request_path": "/v1/responses",
+    "provider_request_sha256": "sha256:b7af17f8478bc8b2dc30e348a2c3d15c396715ecd903d9c8f4ebcb5e7ac32994",
+    "stream": true,
+    "turn_terminal_status": "interrupted",
+    "upstream_request_cancelled": true,
+    "agent_message": "",
+    "stderr": "fake modelがcatalog外であるwarningのみ"
+  }
+}

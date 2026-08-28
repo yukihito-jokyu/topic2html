@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T061747Z-mock-complete-hardened",
+  "supersedes": "run-20260826T060615Z-mock-complete",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:17:47.369019Z",
+  "ended_at": "2026-08-26T06:17:47.525596Z",
+  "cwd": "fresh temporary directory",
+  "argv": ["go", "run", "technical-discovery/TD-FEAT-002-002/probe/mock_turn.go", "--mode", "complete"],
+  "runtime": {
+    "codex_cli": "0.145.0",
+    "go": "go1.26.6 darwin/arm64",
+    "provider": "localhost fake Responses API"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "probe_sha256": "sha256:9877261e386b56daa789f2c56c7e8d7b6b9a94b3553d05e1c5f3ca3840faed96",
+    "codex_binary_sha256": "sha256:1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+    "environment": "explicit allowlist without credentials or auth sockets",
+    "state": "fresh temporary CODEX_HOME/CODEX_SQLITE_HOME; run後削除"
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:8df7395516e9b8ad949635d2fac1c0a101308e95d711cf03272cdffb0655d475",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observations": {
+    "provider_request_count": 1,
+    "provider_request_path": "/v1/responses",
+    "provider_request_sha256": "sha256:458ee6a1954e680986819795b6eda8469f5f17a930488042c40589c9993bcd2b",
+    "stream": true,
+    "turn_terminal_status": "completed",
+    "agent_message": "MOCK_OK",
+    "sensitive_field_seen": false,
+    "raw_stream_persisted": false
+  }
+}

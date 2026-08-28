@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "discovery_id": "TD-FEAT-002-007",
+  "current_runs": [
+    {
+      "run_id": "run-20260826T103000Z-proxy-comparison",
+      "path": "evidence/runs/run-20260826T103000Z-proxy-comparison.json",
+      "sha256": "sha256:273ca667935dcd4d26d8c1c44b3e66b6baff69218203bb8aeef18565414c3956",
+      "bytes": 1287,
+      "status": "superseded",
+      "superseded_by": "run-20260826T104100Z-proxy-comparison"
+    },
+    {
+      "run_id": "run-20260826T104100Z-proxy-comparison",
+      "path": "evidence/runs/run-20260826T104100Z-proxy-comparison.json",
+      "sha256": "sha256:84084e46fdfc91f8f4cba11e2b675ec9486b9b4e7a2916199c972fb344bb1d4f",
+      "bytes": 1287,
+      "status": "superseded",
+      "superseded_by": "run-20260826T104500Z-proxy-comparison"
+    },
+    {
+      "run_id": "run-20260826T104500Z-proxy-comparison",
+      "path": "evidence/runs/run-20260826T104500Z-proxy-comparison.json",
+      "sha256": "sha256:8cc44376794f17888c1a008adfff5af54c1ceb99b0376878919b378d21e2b1d9",
+      "bytes": 1602,
+      "status": "current",
+      "stdout_observation": "evidence/observed-proxy-comparison.json"
+    },
+    {
+      "run_id": "run-20260826T103100Z-model-metadata",
+      "path": "evidence/runs/run-20260826T103100Z-model-metadata.json",
+      "sha256": "sha256:0569db7c6caa2b79b9b2bd19f4ab2ad9f17a7db6b83462afb003026418854b36",
+      "bytes": 1159,
+      "status": "superseded",
+      "superseded_by": "run-20260826T104600Z-model-metadata"
+    },
+    {
+      "run_id": "run-20260826T104600Z-model-metadata",
+      "path": "evidence/runs/run-20260826T104600Z-model-metadata.json",
+      "sha256": "sha256:fe01960abed393334414f7a51ccb4c97e4250ef495e2fdb301e09277ca3eed9a",
+      "bytes": 1481,
+      "status": "current",
+      "stdout_observation": "evidence/model-metadata.json"
+    },
+    {
+      "run_id": "run-20260826T104700Z-fastapi-0.141.1",
+      "path": "evidence/runs/run-20260826T104700Z-fastapi-0.141.1.json",
+      "sha256": "sha256:ca4b62cd305a40e2369749bbeee320416be06bc5746efdd75253fefaad5ca8d9",
+      "bytes": 1623,
+      "status": "current",
+      "stdout_observation": "evidence/runtime-fastapi-0.141.1.json"
+    },
+    {
+      "run_id": "run-20260826T104701Z-fastapi-0.136.3",
+      "path": "evidence/runs/run-20260826T104701Z-fastapi-0.136.3.json",
+      "sha256": "sha256:ef14bc0acc0874a29e1b946ccdc25d3fe9ed5e38555686441e5efacc48c43342",
+      "bytes": 1607,
+      "status": "current",
+      "stdout_observation": "evidence/runtime-fastapi-0.136.3.json"
+    }
+  ],
+  "observations": [
+    {
+      "path": "evidence/observed-proxy-comparison.json",
+      "sha256": "sha256:592c0c9832fc3b7cd2c931e6f54cf6cada831538c64df88aea1bf867a38ef151",
+      "bytes": 6169
+    },
+    {
+      "path": "evidence/model-metadata.json",
+      "sha256": "sha256:a2927e0644390f6c885c3decede5a5b9c5011534aee9e3aa35117a501be37863",
+      "bytes": 865
+    },
+    {
+      "path": "evidence/runtime-installation.json",
+      "sha256": "sha256:86cce9455a19c8918c74f1cadf2b3739c7a9d3d75240575f307290f6e6fce62e",
+      "bytes": 697
+    },
+    {
+      "path": "evidence/runtime-fastapi-0.141.1.json",
+      "sha256": "sha256:c34cdc442a20b614d26672d38b0039c36271aa21eac014f6d8088a92662c3532",
+      "bytes": 753
+    },
+    {
+      "path": "evidence/runtime-fastapi-0.136.3.json",
+      "sha256": "sha256:73bcc68965c78414906f8b8dfc023aac3cc99f159de869fd7cc46e5d177d9c53",
+      "bytes": 540
+    }
+  ],
+  "sources": [
+    {
+      "path": "evidence/official-sources.json",
+      "sha256": "sha256:c9cf632275142f88bb3cfb37dae1a21dde5e94eba8d81bd4d49bfdada5612a35",
+      "bytes": 1196
+    }
+  ],
+  "probes": [
+    {
+      "path": "probe/compare_proxy.go",
+      "sha256": "sha256:b643c487c5ea45b442a2a4cbde154a4f32bf9edcf2d857577e1bcaec32cd920e",
+      "bytes": 6316
+    },
+    {
+      "path": "probe/model_metadata.py",
+      "sha256": "sha256:3a9011f246048d2714def05627954ad60296d9798ac6193200eb014fe5a06e0e",
+      "bytes": 1193
+    },
+    {
+      "path": "probe/runtime_compatibility.py",
+      "sha256": "sha256:365e753e096eab9cf14b8d338e279316ec91bde1c838068306ac49f75b3fad32",
+      "bytes": 1649
+    }
+  ],
+  "assertions": {
+    "candidate_b_fake_provider_pass": true,
+    "candidate_c_fake_provider_pass": true,
+    "max_tokens_64000_preserved": true,
+    "unrequested_thinking_tools_response_format_absent": true,
+    "provider_key_separated": true,
+    "client_cancel_reaches_upstream": true,
+    "rate_limit_provider_requests": 3,
+    "default_max_retries_zero_reduces_provider_requests": false,
+    "request_max_retries_zero_reduces_provider_requests": false,
+    "request_max_retries_reaches_provider_body": false,
+    "glm_5_metadata_mapped": true,
+    "glm_5_1_metadata_mapped": false,
+    "unbounded_proxy_dependencies_start": false,
+    "fastapi_0_136_3_proxy_start": true,
+    "fastapi_0_141_1_proxy_management_import": false,
+    "fastapi_0_136_3_proxy_management_import": true,
+    "authenticated_zai_smoke": false,
+    "linux_container_gate": false
+  }
+}

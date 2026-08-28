@@ -1,0 +1,36 @@
+{
+  "litellm_version": "1.97.0",
+  "local_model_cost_map": true,
+  "models": {
+    "zai/glm-5": {
+      "info": {
+        "input_cost_per_token": 1e-06,
+        "key": "zai/glm-5",
+        "litellm_provider": "zai",
+        "max_input_tokens": 200000,
+        "max_output_tokens": 128000,
+        "mode": "chat",
+        "output_cost_per_token": 3.2e-06,
+        "supported_openai_params": [
+          "max_tokens",
+          "stream",
+          "stream_options",
+          "temperature",
+          "top_p",
+          "stop",
+          "tools",
+          "tool_choice",
+          "thinking"
+        ],
+        "supports_function_calling": true,
+        "supports_native_structured_output": null,
+        "supports_reasoning": true
+      },
+      "status": "mapped"
+    },
+    "zai/glm-5.1": {
+      "error_type": "Exception",
+      "status": "unmapped"
+    }
+  }
+}

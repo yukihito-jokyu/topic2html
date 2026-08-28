@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "observation_id": "observation-20260826-app-server-startup",
+  "execution_identity": "codex:/root",
+  "runtime": {
+    "codex_cli": "0.145.0",
+    "transport": "stdio"
+  },
+  "observations": [
+    "sandbox内では既存Codex stateのSQLite初期化が権限制約で失敗した",
+    "権限付きの非対話起動では、stdin終了によりprocessは終了したが、既存stateに基づくremote-control WebSocket接続試行がstderrに現れた",
+    "既存の認証済みCodex stateを使う追加の対話probeは、認証済み通信と端末識別metadata送信のriskを理由に安全レビューで停止された"
+  ],
+  "redaction": "installation ID、server name、認証情報、stderr原文は保存していない",
+  "result": "authenticated_handshake_not_run",
+  "evidence_limit": "安全レビューで停止されたため、同じ既存stateによる再実行は行わない"
+}

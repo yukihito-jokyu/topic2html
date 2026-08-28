@@ -1,0 +1,19 @@
+{
+  "executable": "/private/tmp/topic2html-litellm-1.97.0/bin/python",
+  "packages": {
+    "fastapi": "0.136.3",
+    "litellm": "1.97.0",
+    "starlette": "1.6.0"
+  },
+  "pip_check_exit_code": 0,
+  "proxy_management_import": {
+    "error_message": null,
+    "error_type": null,
+    "succeeded": true
+  },
+  "wheel": {
+    "bytes": 23893493,
+    "path": "/private/tmp/topic2html-litellm-downloads/litellm-1.97.0-cp310-abi3-macosx_11_0_arm64.whl",
+    "sha256": "sha256:2983b40ed5d8b1bcbbfbc0d66fefa21b04db91b87c05dd680ae77cba74e561ef"
+  }
+}

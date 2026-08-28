@@ -1,0 +1,19 @@
+{
+  "executable": "/private/tmp/topic2html-litellm-1.97.0-fastapi-0.141.1/bin/python",
+  "packages": {
+    "fastapi": "0.141.1",
+    "litellm": "1.97.0",
+    "starlette": "1.6.0"
+  },
+  "pip_check_exit_code": 0,
+  "proxy_management_import": {
+    "error_message": "cannot import name 'get_flat_dependant' from 'fastapi.dependencies.utils' (/private/tmp/topic2html-litellm-1.97.0-fastapi-0.141.1/lib/python3.14/site-packages/fastapi/dependencies/utils.py)",
+    "error_type": "ImportError",
+    "succeeded": false
+  },
+  "wheel": {
+    "bytes": 23893493,
+    "path": "/private/tmp/topic2html-litellm-downloads/litellm-1.97.0-cp310-abi3-macosx_11_0_arm64.whl",
+    "sha256": "sha256:2983b40ed5d8b1bcbbfbc0d66fefa21b04db91b87c05dd680ae77cba74e561ef"
+  }
+}

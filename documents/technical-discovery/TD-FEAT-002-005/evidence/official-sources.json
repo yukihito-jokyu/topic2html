@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "accessed_at": "2026-08-26",
+  "sources": [
+    {
+      "title": "Nu HTML Checker README",
+      "url": "https://github.com/validator/validator/blob/main/README.md",
+      "claims": [
+        "vnu.jar requires Java 17 or newer",
+        "vnu.jar supports CLI, embedded Java, and standalone HTTP service usage"
+      ]
+    },
+    {
+      "title": "Nu standalone server manual",
+      "url": "https://github.com/validator/validator/blob/main/docs/vnu-server.1.md",
+      "claims": [
+        "standalone service uses nu.validator.servlet.Main",
+        "documented default bind address is 0.0.0.0",
+        "loopback binding requires nu.validator.servlet.bind-address=127.0.0.1"
+      ]
+    },
+    {
+      "title": "Pinned vnu.jar CLI help",
+      "url": "local:vnu.jar--help",
+      "claims": [
+        "a dash input reads the document from stdin",
+        "JSON output, errors-only output, and stdout routing are supported"
+      ]
+    }
+  ]
+}

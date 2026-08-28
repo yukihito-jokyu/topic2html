@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T053153Z-vnu",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T05:31:53.777833Z",
+  "ended_at": "2026-08-26T05:31:54.172960Z",
+  "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+  "argv": [
+    "java",
+    "-jar",
+    "/private/tmp/topic2html-td-feat-002-001/vnu.jar",
+    "--format",
+    "json",
+    "--errors-only",
+    "--stdout",
+    "--no-langdetect",
+    "technical-discovery/TD-FEAT-002-001/fixtures"
+  ],
+  "runtime": {
+    "java": "OpenJDK 25",
+    "vnu": "26.8.23 (9b5b796)",
+    "vnu_jar_sha256": "sha256:5d9cca4d2067a0124f1c8ba73c37c03952f87ebf869fa156aef11840f4647067"
+  },
+  "repository": {
+    "revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+    "dirty": true,
+    "untracked": true
+  },
+  "inputs": {
+    "capture_probe_sha256": "sha256:2ee041e034254d872dec57d0845fcca54da26be597ec397b8c73f083cf348836",
+    "fixture_checksums_ref": "../../evidence.json"
+  },
+  "exit_code": 1,
+  "stdout_sha256": "sha256:5a923b4a07401b462da158faa0a5377d418c7e88f48a3a10eb0d6f39393aa8f8",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4b8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout_ref": "../../evidence.json#nu-html-checker観測",
+  "stderr": ""
+}

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "run_id": "run-20260826T062227Z-mock-cancel-strict",
+  "supersedes": "run-20260826T061750Z-mock-cancel-hardened",
+  "execution_identity": "codex:/root",
+  "started_at": "2026-08-26T06:22:27.076878Z",
+  "ended_at": "2026-08-26T06:22:27.149740Z",
+  "cwd": "fresh temporary directory",
+  "argv": ["go", "run", "technical-discovery/TD-FEAT-002-002/probe/mock_turn.go", "--mode", "cancel"],
+  "runtime": {"codex_cli": "0.145.0", "go": "go1.26.6 darwin/arm64", "provider": "localhost fake Responses API"},
+  "repository": {"revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f", "dirty": true, "untracked": true},
+  "inputs": {
+    "probe_sha256": "sha256:5e8bdf2778b61840a630256fa6e299e8d21a57fe951da72644c5a6d6c677ea0a",
+    "codex_binary_sha256": "sha256:1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+    "environment": "explicit allowlist without credentials or auth sockets",
+    "state": "fresh temporary state; run後削除",
+    "strict_config": true
+  },
+  "exit_code": 0,
+  "stdout_sha256": "sha256:7c1c819457f047f6f2c03a23a671f665c8e56416c7f65fa02eaa04c03c13a394",
+  "stderr_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "observations": {
+    "provider_request_count": 1,
+    "provider_request_path": "/v1/responses",
+    "provider_request_sha256": "sha256:0c0b0aa151b8b6e8f59fc9557a6aeeecaa3efb485730c0956aad72695759e131",
+    "turn_terminal_status": "interrupted",
+    "upstream_request_cancelled": true,
+    "sensitive_field_seen": false,
+    "raw_stream_persisted": false,
+    "os_egress_enforcement": "not_proven"
+  }
+}

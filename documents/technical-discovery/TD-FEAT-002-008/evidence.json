@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "discovery_id": "TD-FEAT-002-008",
+  "current_runs": [
+    {
+      "run_id": "run-20260826T110000Z-model-metadata",
+      "path": "evidence/runs/run-20260826T110000Z-model-metadata.json",
+      "sha256": "sha256:cccbd8e2e4c47d946f3a0e0d8f2788f1bb215751910be1145f66914b5801f340",
+      "bytes": 1481,
+      "status": "current",
+      "stdout_observation": "evidence/model-metadata.json"
+    }
+  ],
+  "observations": [
+    {
+      "path": "evidence/model-metadata.json",
+      "sha256": "sha256:d5725c8f7d4518c434f7b9d1a3055881e1947ace5a9726df7d197571dd725fa1",
+      "bytes": 1012
+    }
+  ],
+  "sources": [
+    {
+      "path": "evidence/official-sources.json",
+      "sha256": "sha256:1aee08170c30500b58558e7412dbe08255563017aa25345c8c51cdf1c4daf5a7",
+      "bytes": 1017
+    }
+  ],
+  "probes": [
+    {
+      "path": "probe/model_metadata.py",
+      "sha256": "sha256:0598e6bde53b6164f97288c33c4a827cd465beca8213ba7f55b076ba25b61d0b",
+      "bytes": 1039
+    }
+  ],
+  "assertions": {
+    "coding_endpoint_documented": true,
+    "own_application_requires_separate_written_agreement": true,
+    "separate_written_agreement_observed": false,
+    "coding_plan_candidate_for_topic2html": false,
+    "general_api_endpoint_documented": true,
+    "glm_5_general_api_available": true,
+    "glm_4_7_current_plan_and_litellm_mapped": true,
+    "glm_5_3_litellm_mapped": false,
+    "glm_5_turbo_litellm_mapped": false
+  }
+}

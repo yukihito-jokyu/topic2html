@@ -1,0 +1,29 @@
+{
+  "observed_at": "2026-08-26",
+  "sources": [
+    {
+      "claim": "LiteLLM 1.97.0 is the current PyPI stable release and provides the proxy extra.",
+      "url": "https://pypi.org/project/litellm/"
+    },
+    {
+      "claim": "Z.AI general API uses the documented API endpoint and bearer authentication.",
+      "url": "https://docs.z.ai/api-reference/introduction"
+    },
+    {
+      "claim": "GLM-5 is a documented Z.AI model.",
+      "url": "https://docs.z.ai/guides/llm/glm-5"
+    },
+    {
+      "claim": "GLM-5 pricing is USD 1/M input tokens and USD 3.2/M output tokens; GLM-5.1 pricing is USD 1.4/M input and USD 4.4/M output.",
+      "url": "https://docs.z.ai/guides/overview/pricing"
+    },
+    {
+      "claim": "The API Services DPA states API customer content is processed in real time without storage and identifies Singapore processing, subject to the agreement's definitions and exceptions.",
+      "url": "https://docs.z.ai/legal-agreement/privacy-policy"
+    },
+    {
+      "claim": "API content is not used to improve services unless the customer explicitly opts in, subject to the applicable terms.",
+      "url": "https://docs.z.ai/legal-agreement/terms-of-use"
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "discovery_id": "TD-FEAT-002-002",
+  "runs": [
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T054935Z-schema.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T060627Z-isolated-handshake.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T060615Z-mock-complete.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T060619Z-mock-cancel.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T061742Z-isolated-handshake-hardened.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T061747Z-mock-complete-hardened.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T061750Z-mock-cancel-hardened.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T062217Z-isolated-handshake-strict.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T062221Z-mock-complete-strict.json",
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/run-20260826T062227Z-mock-cancel-strict.json"
+  ],
+  "security_observations": [
+    "../../../technical-discovery/TD-FEAT-002-002/evidence/runs/observation-20260826-app-server-startup.json"
+  ],
+  "official_sources": "evidence/official-sources.json",
+  "observations": {
+    "stable_protocol": {
+      "transport": "stdio JSONL",
+      "requests": [
+        "initialize",
+        "thread/start",
+        "thread/resume",
+        "turn/start",
+        "turn/interrupt"
+      ],
+      "notifications": [
+        "thread/started",
+        "turn/started",
+        "turn/completed",
+        "item/completed",
+        "item/agentMessage/delta",
+        "error"
+      ],
+      "turn_statuses": [
+        "completed",
+        "interrupted",
+        "failed",
+        "inProgress"
+      ],
+      "controls": [
+        "approvalPolicy=never",
+        "sandbox=read-only",
+        "sandboxPolicy.readOnly.networkAccess=false",
+        "turn/start.outputSchema",
+        "turn/start.clientUserMessageId"
+      ]
+    },
+    "runtime_probe": {
+      "offline_schema_generation": "passed",
+      "isolated_unauthenticated_handshake": "passed",
+      "mock_provider_complete": "passed",
+      "mock_provider_cancel": "passed",
+      "unsolicited_machine_metadata": "remoteControl/status/changed contains serverName and installationId unless explicitly opted out",
+      "authenticated_smoke": "not_run"
+    },
+    "support_status": "official docs state app-server command is experimental and unsupported for production workloads"
+  }
+}

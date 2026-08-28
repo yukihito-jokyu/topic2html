@@ -1,0 +1,54 @@
+{
+  "run_id": "run-20260826T082301Z-source-review",
+  "started_at": "2026-08-26T08:23:01Z",
+  "ended_at": "2026-08-26T08:23:01Z",
+  "execution_identity": "codex-technical-discovery",
+  "cwd": "/Users/yukihito/Documents/github_projects/topic2html/documents",
+  "repository_revision": "5b6b87b87e925f3e82b19a3c920bbadbde2b282f",
+  "repository_dirty": true,
+  "repository_untracked": true,
+  "runtime": {
+    "os": "Darwin 24.6.0 arm64",
+    "python": "3.14.2",
+    "go": "go1.26.6 darwin/arm64",
+    "litellm": "1.94.1"
+  },
+  "commands": [
+    {
+      "argv": ["python", "-c", "inspect LiteLLM version and Z.AI Responses provider config"],
+      "exit_code": 0,
+      "stdout": "version=1.94.1\nzai_responses_config=None\n",
+      "stderr": ""
+    },
+    {
+      "argv": ["rg", "-l", "idempotency key patterns", "litellm data-plane Python source"],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "",
+      "interpretation_guard": "No matching data-plane Python source was found; absence is not a universal proof for undocumented external components."
+    },
+    {
+      "argv": ["rg", "-n", "polling ID and background task lifecycle", "response endpoint and polling source"],
+      "exit_code": 0,
+      "stdout_reference": "endpoints.py:156-191; polling_handler.py:19-28,75-78,142; background_streaming.py:72-90"
+    }
+  ],
+  "input_checksums": {
+    "response_api_endpoints/endpoints.py": "sha256:c300a4d380f0f2344730d813f47e1d0ee22d415a4c2e20d3f2397e4e2f6f4801",
+    "response_polling/polling_handler.py": "sha256:cfc87710830061f1320a642299e464e0d6c5a90f4a7a4c1b82cea7aad7ecc16c",
+    "response_polling/background_streaming.py": "sha256:c658229f1c1acc6ed1119d5ce9d037a2ed986bfc6707c98415486ccae0154976"
+  },
+  "output_checksum_basis": "version=1.94.1;zai_responses_config=None;polling_id_generated_server_side;redis_state;asyncio_task;no_idempotency_match",
+  "facts": {
+    "zai_native_responses_config": false,
+    "polling_id_generated_by_proxy": true,
+    "polling_state_uses_redis_ttl": true,
+    "generation_runs_in_process_asyncio_task": true,
+    "client_idempotency_key_handler_found": false
+  },
+  "limitations": [
+    "No Redis-backed runtime probe was executed.",
+    "No real Z.AI request was executed.",
+    "Proxy restart behavior is inferred from version-fixed source and requires a runtime gate before adoption."
+  ]
+}
