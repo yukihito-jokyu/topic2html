@@ -122,6 +122,178 @@ class WorkflowPrototypeTest(unittest.TestCase):
         self.assertTrue(all(task["start_gate"] == "blocked" for task in feature["tasks"].values()))
         self.assertEqual(project_adapter.generate_handoffs(repository_root, check=True), 0)
 
+    def test_subject_check_scopes_blocking_findings_to_dependency_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "documents/features/FEAT-002/tasks.manifest.json"
+            manifest.parent.mkdir(parents=True)
+            workflowctl.atomic_write_json(
+                manifest,
+                {
+                    "feature_id": "FEAT-002",
+                    "schema_version": 1,
+                    "tasks": [
+                        {
+                            "acceptance_ids": ["AC-TASK-002-01"],
+                            "dependencies": [],
+                            "external_dependencies": [
+                                {"feature_id": "FEAT-001", "gate": "implementation-completion"},
+                            ],
+                            "id": "TASK-002-01",
+                            "logical_area": "test",
+                            "title": "base",
+                        },
+                        {
+                            "acceptance_ids": ["AC-TASK-002-05"],
+                            "dependencies": ["TASK-002-01"],
+                            "external_dependencies": [
+                                {"feature_id": "FEAT-003", "gate": "implementation-completion"},
+                            ],
+                            "id": "TASK-002-05",
+                            "logical_area": "test",
+                            "title": "dependent",
+                        },
+                    ],
+                },
+            )
+            task_one_closure = project_adapter.subject_dependency_closure(root, "TASK-002-01")
+            self.assertIn("TASK-002-01", task_one_closure)
+            self.assertIn("FEAT-001", task_one_closure)
+            self.assertNotIn("TASK-002-05", task_one_closure)
+            self.assertNotIn("FEAT-003", task_one_closure)
+            task_five_closure = project_adapter.subject_dependency_closure(root, "TASK-002-05")
+            self.assertTrue({"TASK-002-01", "TASK-002-05", "FEAT-001", "FEAT-002", "FEAT-003"} <= task_five_closure)
+            feature_closure = project_adapter.subject_dependency_closure(root, "FEAT-002")
+            self.assertTrue({"TASK-002-01", "TASK-002-05", "FEAT-001", "FEAT-002", "FEAT-003"} <= feature_closure)
+            report = {
+                "findings": [
+                    {
+                        "code": "WF-PROJECT-EXTERNAL-DEPENDENCY-MISSING",
+                        "message": "TASK-002-05: FEAT-003",
+                        "severity": "blocking",
+                    },
+                ],
+                "state": {
+                    "features": {
+                        "FEAT-002": {
+                            "tasks": {
+                                "TASK-002-01": {"start_gate": "ready"},
+                                "TASK-002-05": {"start_gate": "blocked"},
+                            },
+                        },
+                    },
+                },
+            }
+            output = root / "subject-check.json"
+            with mock.patch.object(project_adapter, "status", return_value=report):
+                self.assertEqual(
+                    project_adapter.main(
+                        [
+                            "check",
+                            str(root),
+                            "--gate",
+                            "implementation-start",
+                            "--subject-id",
+                            "TASK-002-01",
+                            "--output",
+                            str(output),
+                        ]
+                    ),
+                    0,
+                )
+            self.assertEqual(workflowctl.load_json(output)["findings"], report["findings"])
+
+            audit_report = {
+                "findings": report["findings"],
+                "state": {
+                    "features": {"FEAT-002": {"current_gate": "blocked_missing_current_receipts"}},
+                    "implementation_ready_features": [],
+                },
+            }
+            status_output = root / "status.json"
+            with mock.patch.object(project_adapter, "status", return_value=report):
+                self.assertEqual(project_adapter.main(["status", str(root), "--output", str(status_output)]), 0)
+            self.assertEqual(workflowctl.load_json(status_output)["findings"], report["findings"])
+            audit_output = root / "audit.json"
+            with mock.patch.object(project_adapter, "status", return_value=audit_report):
+                self.assertEqual(project_adapter.main(["audit", str(root), "--output", str(audit_output)]), 1)
+            self.assertEqual(workflowctl.load_json(audit_output)["findings"], audit_report["findings"])
+
+            direct_dependency_report = {
+                **report,
+                "findings": [
+                    {
+                        "code": "WF-PROJECT-EXTERNAL-DEPENDENCY-MISSING",
+                        "message": "TASK-002-01: FEAT-001",
+                        "severity": "blocking",
+                    },
+                ],
+            }
+            with mock.patch.object(project_adapter, "status", return_value=direct_dependency_report):
+                self.assertEqual(
+                    project_adapter.main(
+                        [
+                            "check",
+                            str(root),
+                            "--gate",
+                            "implementation-start",
+                            "--subject-id",
+                            "TASK-002-01",
+                        ]
+                    ),
+                    1,
+                )
+                self.assertEqual(
+                    project_adapter.main(
+                        [
+                            "check",
+                            str(root),
+                            "--gate",
+                            "implementation-start",
+                        ]
+                    ),
+                    1,
+                )
+
+            fail_closed_findings = [
+                {
+                    "code": "WF-PROJECT-EXTERNAL-DEPENDENCY-MISSING",
+                    "message": "TASK-002-05: FEAT-003 extra",
+                    "severity": "blocking",
+                },
+                {
+                    "code": "WF-PROJECT-EXTERNAL-DEPENDENCY-MISSING",
+                    "message": "TASK-002-010: FEAT-003",
+                    "severity": "blocking",
+                },
+                {
+                    "code": "WF-SECURITY-BLOCKING",
+                    "message": "TASK-002-05: FEAT-003",
+                    "severity": "blocking",
+                },
+                {
+                    "code": "WF-UNKNOWN-BLOCKING",
+                    "message": "",
+                    "severity": "blocking",
+                },
+            ]
+            for finding in fail_closed_findings:
+                blocked_report = {**report, "findings": [finding]}
+                with mock.patch.object(project_adapter, "status", return_value=blocked_report):
+                    self.assertEqual(
+                        project_adapter.main(
+                            [
+                                "check",
+                                str(root),
+                                "--gate",
+                                "implementation-start",
+                                "--subject-id",
+                                "TASK-002-01",
+                            ]
+                        ),
+                        1,
+                    )
+
     def test_missing_task_manifest_is_reported_without_handoff_exception(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

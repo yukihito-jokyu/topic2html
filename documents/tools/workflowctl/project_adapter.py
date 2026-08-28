@@ -22,6 +22,8 @@ TASK_ID = re.compile(r"TASK-(\d{3})-(\d{2})")
 FEATURE_ID = re.compile(r"FEAT-(\d{3})")
 ACCEPTANCE_OWNER = re.compile(r"<!--\s*acceptance-owner:\s*(AC-[A-Z0-9-]+)\s*-->")
 DISCUSSION_TOPIC = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+EXTERNAL_DEPENDENCY_FINDING_CODE = "WF-PROJECT-EXTERNAL-DEPENDENCY-MISSING"
+EXTERNAL_DEPENDENCY_FINDING_MESSAGE = re.compile(r"(?P<task>TASK-\d{3}-\d{2}): (?P<feature>FEAT-\d{3})")
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 DISCUSSION_OWNER_SKILL = "feature-design"
 SESSION_EVIDENCE_ROOT_KEYS = {
@@ -1065,6 +1067,88 @@ def validate_task_graph(feature_id: str, tasks: list[dict[str, object]]) -> list
     return findings
 
 
+def subject_dependency_closure(root: Path, subject_id: str) -> set[str]:
+    """Return Task/Feature IDs whose findings can block one selected subject."""
+    inventory = feature_inventory(root)
+    features = {str(feature["feature_id"]): feature for feature in inventory}
+    tasks: dict[str, dict[str, object]] = {}
+    task_features: dict[str, str] = {}
+    for feature in inventory:
+        feature_id = str(feature["feature_id"])
+        for task in feature["tasks"]:
+            task_id = str(task["id"])
+            tasks[task_id] = task
+            task_features[task_id] = feature_id
+
+    selected_feature: str
+    if subject_id.startswith("TASK-"):
+        match = TASK_ID.fullmatch(subject_id)
+        if match is None:
+            return {subject_id}
+        selected_feature = f"FEAT-{match.group(1)}"
+        related_tasks: set[str] = set()
+        pending_tasks = [subject_id]
+        while pending_tasks:
+            task_id = pending_tasks.pop()
+            if task_id in related_tasks:
+                continue
+            related_tasks.add(task_id)
+            task = tasks.get(task_id)
+            if task is not None:
+                pending_tasks.extend(str(dependency) for dependency in task.get("dependencies", []))
+    elif subject_id.startswith("FEAT-"):
+        if FEATURE_ID.fullmatch(subject_id) is None:
+            return {subject_id}
+        selected_feature = subject_id
+        related_tasks = {
+            str(task["id"])
+            for task in features.get(selected_feature, {}).get("tasks", [])
+        }
+    else:
+        return {subject_id}
+
+    related_features = {selected_feature}
+    pending_features = [selected_feature]
+    while pending_features:
+        feature_id = pending_features.pop()
+        feature = features.get(feature_id)
+        if feature is None:
+            continue
+        if feature_id != selected_feature or not subject_id.startswith("TASK-"):
+            related_tasks.update(str(task["id"]) for task in feature["tasks"])
+        feature_tasks = [
+            tasks[task_id]
+            for task_id in related_tasks
+            if task_features.get(task_id) == feature_id and task_id in tasks
+        ]
+        for task in feature_tasks:
+            for dependency in task.get("external_dependencies", []):
+                if not isinstance(dependency, dict):
+                    continue
+                dependency_feature = str(dependency.get("feature_id"))
+                if dependency_feature not in related_features:
+                    related_features.add(dependency_feature)
+                    pending_features.append(dependency_feature)
+
+    return related_features | related_tasks
+
+
+def finding_is_related_to_subject(root: Path, finding: dict[str, object], subject_id: str) -> bool:
+    """Scope only a known, structurally parsed finding to the selected closure."""
+    closure = subject_dependency_closure(root, subject_id)
+    if finding.get("code") != EXTERNAL_DEPENDENCY_FINDING_CODE:
+        return True
+    message = finding.get("message")
+    if not isinstance(message, str):
+        return True
+    match = EXTERNAL_DEPENDENCY_FINDING_MESSAGE.fullmatch(message)
+    if match is None:
+        return True
+    task_id = match.group("task")
+    feature_id = match.group("feature")
+    return task_id in closure or feature_id in closure
+
+
 def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
     documents = documents_root(root)
     required_groups = {
@@ -1399,7 +1483,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(rendered)
     if args.command == "check":
         state = report["state"]
-        if any(item["severity"] == "blocking" and item["code"] != "WF-PROJECT-CURRENT-CHAIN-BLOCKED" for item in report["findings"]):
+        blocking_findings = [
+            item
+            for item in report["findings"]
+            if item["severity"] == "blocking"
+            and item["code"] != "WF-PROJECT-CURRENT-CHAIN-BLOCKED"
+            and (args.subject_id is None or finding_is_related_to_subject(args.root.resolve(), item, args.subject_id))
+        ]
+        if blocking_findings:
             return 1
         if args.gate == "planning-ready":
             selected = [args.subject_id] if args.subject_id else list(state["features"])
