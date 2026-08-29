@@ -390,17 +390,13 @@ def _run_git(root: Path, *argv: str) -> str:
 def _git_tree_digest(root: Path, revision: str, paths: set[str]) -> str:
     value = hashlib.sha256()
     for relative in sorted(paths):
-        result = subprocess.run(
-            ["git", "show", f"{revision}:{relative}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise SessionGateNotSatisfied(f"checkpoint tree path is unavailable: {relative}")
+        try:
+            data = engine.git_blob_bytes(root, revision, relative)
+        except engine.PrototypeError as error:
+            raise SessionGateNotSatisfied(f"checkpoint tree path is unavailable: {relative}") from error
         value.update(relative.encode())
         value.update(b"\0")
-        value.update(result.stdout)
+        value.update(data)
         value.update(b"\0")
     return "sha256:" + value.hexdigest()
 
@@ -649,26 +645,15 @@ def _validate_session_v2_raw(
             raise SessionGateNotSatisfied("raw verification evidence was captured from a changed repository")
         if not isinstance(environment.get("git_dirty"), bool) or not isinstance(environment.get("git_untracked"), bool):
             raise SessionGateNotSatisfied("raw verification evidence Git status flags are malformed")
-        if not isinstance(raw.get("input_digests"), dict) or any(
-            not isinstance(key, str) or Path(key).is_absolute() or not SHA256.fullmatch(str(value))
-            for key, value in raw["input_digests"].items()
-        ):
-            raise SessionGateNotSatisfied("raw verification evidence input digests are malformed")
-        for relative, expected_digest in raw["input_digests"].items():
-            try:
-                input_path = engine.safe_path(root, relative)
-            except engine.PrototypeError as error:
-                raise SessionGateNotSatisfied("raw verification input path escapes the repository") from error
-            if input_path.is_symlink() or not input_path.is_file() or digest(input_path) != expected_digest:
-                raise SessionGateNotSatisfied("raw verification evidence input digest changed")
+        try:
+            normalized_inputs = engine.validate_raw_input_digests(root, raw, expected_revision)
+        except engine.PrototypeError as error:
+            raise SessionGateNotSatisfied(str(error)) from error
         if not SHA256.fullmatch(str(raw.get("stdout_sha256"))) or not SHA256.fullmatch(str(raw.get("stderr_sha256"))) or not SHA256.fullmatch(str(raw.get("comparison_projection_sha256"))) or not SHA256.fullmatch(str(environment.get("git_status_sha256"))):
             raise SessionGateNotSatisfied("raw verification evidence output/status digests are malformed")
         projection = {key: raw[key] for key in raw if key not in {"duration_ms", "ended_at", "started_at", "comparison_excludes", "comparison_projection_sha256"}}
         projection["environment"] = {key: value for key, value in projection["environment"].items() if key != "cwd"}
-        projection["input_digests"] = {
-            str(engine.safe_path(root, relative).relative_to(root)): expected
-            for relative, expected in raw["input_digests"].items()
-        }
+        projection["input_digests"] = normalized_inputs
         projection_digest = "sha256:" + hashlib.sha256(json.dumps(projection, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if raw.get("comparison_projection_sha256") != projection_digest:
             raise SessionGateNotSatisfied("raw verification evidence comparison projection changed")

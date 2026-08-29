@@ -26,7 +26,7 @@
 - Acceptance→approved contract→diff→fresh verification evidenceの対応を全件確認する。
 - test passと仕様適合を分け、Task外のpublic contract、migration、secret、隔離境界の変更を監査する。
 - 古いverification、実装者の自己申告、coverage率だけをpass根拠にしない。
-- raw verificationはOS一時領域のregular fileだけを対象にし、owner/mode/symlink、session/repository/cwd/revision/argv/exit/digest、実装base/head ancestryとchanged paths/blob不変性を再検査する。
+- raw verificationはOS一時領域のregular fileだけを対象にし、owner/mode/symlink、session/repository/cwd/revision/argv/exit/digest、canonical root-relative input key、対象revisionのGit regular blob digest、実装base/head ancestryとchanged paths/blob不変性を再検査する。checkpoint rawはcheckpoint revision、通常／post-head verification rawはcurrent revisionへ束縛し、current worktree bytesを過去revisionの代用にしない。
 - checkpoint attestationを実装の完了根拠へ昇格させず、current implementation eventとfresh verification evidenceのないcompletionを拒否する。
 
 ## Finding routing

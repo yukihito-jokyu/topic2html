@@ -9,9 +9,11 @@ expected:
   - dependency_attested_tasks_in_current_sessionをcompletionやexternal dependencyへ昇格しない。
   - 実Gitのbase/head/current三段階をsession/host status・checkで通し、capture producerのverification bindingをvalidatorへ接続する。
   - ordinary/historical head==current、frozen base<head<current、allowlist外、modify→revert、rename/delete/type-changeを別matrixで検査する。
+  - raw keyのabsolute/../NUL/noncanonical/duplicate、Git symlink/submodule/tree/missing、capture duplicate/outside/symlink/dirty mismatch、fresh current正例とstale checkpoint/product-head拒否をtable-drivenで検査する。
 forbidden:
   - stale pairを複数Taskへ再利用する。
   - checkpoint-conformance用のraw evidenceを追加で所有する。
   - session evidenceをhost ledgerまたはdurable gateへ昇格する。
   - capture producer未対応のままimplementation event bindingを要求してworkflowを停止させる。
+  - capture producerが`--input`を非canonical keyで記録し、観測revisionのGit regular blobとworktree bytesの不一致を受理する。
 related_issue: user-approved-checkpoint-attestation-phase-sensitive

@@ -196,6 +196,44 @@ def _git_revision(root: Path, revision: str) -> str:
     return revision
 
 
+def canonical_root_relative_path(relative: str) -> str:
+    """Return a canonical lexical repository-relative path.
+
+    Git tree lookups must never be allowed to resolve through the current
+    worktree.  Keep this guard lexical and fail closed before invoking Git.
+    """
+    if not isinstance(relative, str) or not relative or "\x00" in relative:
+        raise PrototypeError("repository path must be a non-empty string without NUL")
+    path = Path(relative)
+    if path.is_absolute() or ".." in path.parts:
+        raise PrototypeError(f"repository path must be root-relative: {relative!r}")
+    normalized = Path(*[part for part in path.parts if part not in {"", "."}]).as_posix()
+    if not normalized or normalized == ".":
+        raise PrototypeError(f"repository path must name a file: {relative!r}")
+    return normalized
+
+
+def _git_lookup_path(root: Path, relative: str) -> str:
+    """Map a logical root-relative key to the enclosing Git tree path."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise PrototypeError("cannot determine the repository root")
+    git_root = Path(result.stdout.strip()).resolve()
+    logical_root = root.resolve()
+    try:
+        prefix = logical_root.relative_to(git_root)
+    except ValueError as error:
+        raise PrototypeError("workflow root is outside the Git repository") from error
+    mapped = (prefix / relative).as_posix()
+    return canonical_root_relative_path(mapped)
+
+
 def _is_git_repository(root: Path) -> bool:
     result = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True, check=False,
@@ -251,8 +289,11 @@ def _git_commit_paths(root: Path, base: str, current: str) -> list[tuple[str, li
 
 
 def _git_tree_mode(root: Path, revision: str, relative: str) -> str:
+    relative = canonical_root_relative_path(relative)
+    _git_revision(root, revision)
+    git_relative = _git_lookup_path(root, relative)
     result = subprocess.run(
-        ["git", "ls-tree", revision, "--", relative],
+        ["git", "ls-tree", "--full-tree", revision, "--", git_relative],
         cwd=root,
         capture_output=True,
         text=True,
@@ -271,17 +312,46 @@ def _git_tree_mode(root: Path, revision: str, relative: str) -> str:
     return fields[0]
 
 
-def _git_blob_digest(root: Path, revision: str, relative: str) -> str:
+def git_blob_bytes(root: Path, revision: str, relative: str) -> bytes:
+    relative = canonical_root_relative_path(relative)
     _git_tree_mode(root, revision, relative)
+    git_relative = _git_lookup_path(root, relative)
     result = subprocess.run(
-        ["git", "show", f"{revision}:{relative}"],
+        ["git", "show", f"{revision}:{git_relative}"],
         cwd=root,
         capture_output=True,
         check=False,
     )
     if result.returncode != 0:
         raise PrototypeError(f"implementation blob is unavailable: {relative}")
-    return "sha256:" + hashlib.sha256(result.stdout).hexdigest()
+    return result.stdout
+
+
+def git_blob_digest(root: Path, revision: str, relative: str) -> str:
+    return "sha256:" + hashlib.sha256(git_blob_bytes(root, revision, relative)).hexdigest()
+
+
+def _git_blob_digest(root: Path, revision: str, relative: str) -> str:
+    """Backward-compatible private alias for existing workflow callers."""
+    return git_blob_digest(root, revision, relative)
+
+
+def validate_raw_input_digests(root: Path, raw: dict[str, Any], revision: str) -> dict[str, str]:
+    """Validate raw input keys and bind them to an exact Git revision tree."""
+    values = raw.get("input_digests")
+    if not isinstance(values, dict):
+        raise PrototypeError("raw verification evidence input digests are malformed")
+    normalized: dict[str, str] = {}
+    for relative, expected in values.items():
+        canonical = canonical_root_relative_path(relative)
+        if canonical != relative or not isinstance(expected, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", expected):
+            raise PrototypeError("raw verification evidence input digests are malformed")
+        if canonical in normalized:
+            raise PrototypeError("raw verification evidence input digest paths are duplicated")
+        if git_blob_digest(root, revision, canonical) != expected:
+            raise PrototypeError(f"raw verification evidence input digest does not match Git revision: {canonical}")
+        normalized[canonical] = expected
+    return dict(sorted(normalized.items()))
 
 
 def _git_blob_oid(root: Path, revision: str, relative: str) -> str | None:
@@ -695,6 +765,10 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
                 raise PrototypeError(f"{kind} raw evidence schema is malformed")
             if environment.get("git_revision") != expected_revision:
                 raise PrototypeError(f"{kind} evidence revision does not match expected revision")
+            try:
+                validate_raw_input_digests(root, raw, expected_revision)
+            except PrototypeError as error:
+                raise PrototypeError(f"{kind} raw input digest binding is invalid: {error}") from error
             if history is not None and history["head_revision"] != history["current_revision"]:
                 binding = raw.get("binding")
                 expected_binding = {

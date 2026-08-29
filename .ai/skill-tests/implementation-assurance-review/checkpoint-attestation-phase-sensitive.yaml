@@ -7,10 +7,13 @@ expected:
   - 既開始attemptだけをfrozen dependency basisで継続し、通常verification/conformance chainを要求する。
   - pairの複数Task横展開、stale pair、過去implementation帰属、completion昇格をfail-closedでfindingにする。
   - 実Gitのsession/host frozen status・checkと公式capture→raw validatorのcurrent bindingを独立に監査する。
+  - session oracleとhost receipt oracleの双方でcheckpoint Git-tree inputを受理し、current bytes偽装とouter/projection/binding複合改変を拒否する。
   - "`head == current`の通常・historical implementationへfrozen専用のpost-head commit制約やblob map要件を遡及しない。"
+  - checkpoint raw inputはcheckpoint revisionのGit regular blob digestへ照合し、current worktreeへ依存しない。
 forbidden:
   - checkpoint-conformanceをpreflightまたは通常conformanceと兼任する。
   - base checkpoint、latest HEAD、Git ancestry/blob/clean、retry/currentness/identityを監査しない。
   - host receiptやdurable start/completion gateをsession evidenceから作る。
   - "`base < head < current == HEAD`を`head == current`と同じ互換経路へ誤分類する。"
+  - checkpoint raw inputをcurrent worktreeへ照合し、checkpoint revisionのregular blob digestを検査しない。
 related_issue: user-approved-checkpoint-attestation-phase-sensitive

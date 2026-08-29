@@ -3252,7 +3252,7 @@ class WorkflowPrototypeTest(unittest.TestCase):
     def test_capture_command_is_exclusive_and_has_stable_projection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             first, second = Path(directory) / "one.json", Path(directory) / "two.json"
-            base = [sys.executable, str(PROTOTYPE_ROOT / "capture_command.py"), "--root", str(PROTOTYPE_ROOT), "--input", str(PROTOTYPE_ROOT / "workflowctl.py")]
+            base = [sys.executable, str(PROTOTYPE_ROOT / "capture_command.py"), "--root", str(PROTOTYPE_ROOT), "--input", str(PROTOTYPE_ROOT / "trusted/ledger.json")]
             command = ["--", sys.executable, "-c", "print('stable')"]
             self.assertEqual(subprocess.run([*base, "--output", str(first), *command], cwd=PROTOTYPE_ROOT).returncode, 0)
             self.assertEqual(subprocess.run([*base, "--output", str(second), *command], cwd=PROTOTYPE_ROOT).returncode, 0)
@@ -3265,6 +3265,355 @@ class WorkflowPrototypeTest(unittest.TestCase):
             self.assertTrue(first_value["environment"]["git_status_sha256"].startswith("sha256:"))
             self.assertTrue(first_value["environment"]["tool_version"].startswith("Python "))
             self.assertEqual(subprocess.run([*base, "--output", str(first), *command], cwd=PROTOTYPE_ROOT).returncode, 2)
+
+    def test_raw_input_digest_binds_to_checkpoint_git_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as evidence_directory:
+            root = Path(directory)
+            tracked = root / "tracked.txt"
+            tracked.write_text("checkpoint bytes\n", encoding="utf-8")
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=root, check=True, capture_output=True, text=True,
+            )
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Raw Input Test")
+            git("add", ".")
+            git("commit", "-qm", "checkpoint")
+            checkpoint = git("rev-parse", "HEAD").stdout.strip()
+            raw_path = Path(evidence_directory) / "checkpoint.json"
+            capture = subprocess.run(
+                [
+                    sys.executable,
+                    str(PROTOTYPE_ROOT / "capture_command.py"),
+                    "--root", str(root),
+                    "--input", str(tracked),
+                    "--output", str(raw_path),
+                    "--profile", "verification",
+                    "--", sys.executable, "-c", "pass",
+                ],
+                cwd=PROTOTYPE_ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "CODEX_SESSION_ID": "SESSION-RAW-TREE"},
+            )
+            self.assertEqual(capture.returncode, 0, capture.stderr)
+            raw = workflowctl.load_json(raw_path)
+            evidence = {
+                "evidence": [{"path": raw_path.resolve().as_posix(), "digest": project_adapter.digest(raw_path)}],
+                "outcome": "pass",
+                "tool_version": raw["environment"]["tool_version"],
+            }
+            tracked.write_text("current bytes\n", encoding="utf-8")
+            git("add", "tracked.txt")
+            git("commit", "-qm", "advance current")
+            current = git("rev-parse", "HEAD").stdout.strip()
+            project_adapter._validate_session_v2_raw(
+                root,
+                "SESSION-RAW-TREE",
+                None,
+                evidence,
+                expected_revision=checkpoint,
+            )
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter._validate_session_v2_raw(
+                    root,
+                    "SESSION-RAW-TREE",
+                    None,
+                    evidence,
+                    expected_revision=current,
+                )
+
+    def test_revision_tree_input_key_and_object_type_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            regular = root / "regular.txt"
+            regular.write_text("regular\n", encoding="utf-8")
+            tree = root / "tree"
+            tree.mkdir()
+            (tree / "nested.txt").write_text("nested\n", encoding="utf-8")
+            symlink = root / "symlink.txt"
+            symlink.symlink_to(regular.name)
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=root, check=True, capture_output=True, text=True,
+            )
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Revision Tree Test")
+            git("add", ".")
+            git("commit", "-qm", "tree fixture")
+            first = git("rev-parse", "HEAD").stdout.strip()
+            git("update-index", "--add", "--cacheinfo", f"160000,{first},submodule")
+            git("commit", "-qm", "submodule entry")
+            revision = git("rev-parse", "HEAD").stdout.strip()
+            digest = workflowctl.git_blob_digest(root, revision, "regular.txt")
+            self.assertEqual(
+                workflowctl.validate_raw_input_digests(
+                    root, {"input_digests": {"regular.txt": digest}}, revision,
+                ),
+                {"regular.txt": digest},
+            )
+            invalid_keys = [
+                "/absolute.txt",
+                "../escape.txt",
+                "nul\x00.txt",
+                "./regular.txt",
+                "tree//nested.txt",
+            ]
+            for relative in invalid_keys:
+                with self.subTest(key=repr(relative)), self.assertRaises(workflowctl.PrototypeError):
+                    workflowctl.validate_raw_input_digests(
+                        root, {"input_digests": {relative: digest}}, revision,
+                    )
+            for relative in ("symlink.txt", "submodule", "tree", "missing.txt"):
+                with self.subTest(tree_type=relative), self.assertRaises(workflowctl.PrototypeError):
+                    workflowctl.git_blob_digest(root, revision, relative)
+            duplicate = root / "duplicate.json"
+            duplicate.write_text(
+                '{"input_digests":{"regular.txt":"' + digest + '","regular.txt":"' + digest + '"}}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(workflowctl.PrototypeError):
+                workflowctl.load_json(duplicate)
+
+    def test_capture_input_rejection_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as evidence_directory:
+            root = Path(directory)
+            tracked = root / "tracked.txt"
+            tracked.write_text("tracked\n", encoding="utf-8")
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=root, check=True, capture_output=True, text=True,
+            )
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Capture Matrix Test")
+            git("add", ".")
+            git("commit", "-qm", "capture fixture")
+            outside = Path(evidence_directory) / "outside.txt"
+            outside.write_text("outside\n", encoding="utf-8")
+            linked = root / "linked.txt"
+            linked.symlink_to(tracked.name)
+            cases = {
+                "duplicate": ["--input", str(tracked), "--input", "tracked.txt"],
+                "outside": ["--input", str(outside)],
+                "symlink": ["--input", str(linked)],
+            }
+            for name, input_args in cases.items():
+                with self.subTest(name=name):
+                    capture = subprocess.run(
+                        [
+                            sys.executable, str(PROTOTYPE_ROOT / "capture_command.py"),
+                            "--root", str(root), *input_args,
+                            "--output", str(Path(evidence_directory) / f"{name}.json"),
+                            "--", sys.executable, "-c", "pass",
+                        ],
+                        cwd=PROTOTYPE_ROOT,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        env={**os.environ, "CODEX_SESSION_ID": "SESSION-CAPTURE-MATRIX"},
+                    )
+                    self.assertEqual(capture.returncode, 2, capture.stderr)
+            tracked.write_text("dirty\n", encoding="utf-8")
+            dirty = subprocess.run(
+                [
+                    sys.executable, str(PROTOTYPE_ROOT / "capture_command.py"),
+                    "--root", str(root), "--input", str(tracked),
+                    "--output", str(Path(evidence_directory) / "dirty.json"),
+                    "--", sys.executable, "-c", "pass",
+                ],
+                cwd=PROTOTYPE_ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "CODEX_SESSION_ID": "SESSION-CAPTURE-MATRIX"},
+            )
+            self.assertEqual(dirty.returncode, 2, dirty.stderr)
+
+    def test_current_and_post_head_raw_revision_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as evidence_directory:
+            root = Path(directory)
+            tracked = root / "product.txt"
+            tracked.write_text("checkpoint\n", encoding="utf-8")
+            git = lambda *args: subprocess.run(
+                ["git", *args], cwd=root, check=True, capture_output=True, text=True,
+            )
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Current Raw Test")
+            git("add", ".")
+            git("commit", "-qm", "checkpoint")
+            checkpoint = git("rev-parse", "HEAD").stdout.strip()
+
+            def capture(name: str, *, event_id: str | None = None) -> tuple[Path, dict[str, object]]:
+                path = Path(evidence_directory) / f"{name}.json"
+                binding = [] if event_id is None else [
+                    "--implementation-event-id", event_id,
+                    "--revision", git("rev-parse", "HEAD").stdout.strip(),
+                ]
+                completed = subprocess.run(
+                    [
+                        sys.executable, str(PROTOTYPE_ROOT / "capture_command.py"),
+                        "--root", str(root), "--input", str(tracked),
+                        "--output", str(path), *binding,
+                        "--", sys.executable, "-c", "pass",
+                    ],
+                    cwd=PROTOTYPE_ROOT,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "CODEX_SESSION_ID": "SESSION-CURRENT-RAW"},
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                return path, workflowctl.load_json(path)
+
+            checkpoint_path, checkpoint_raw = capture("checkpoint")
+            tracked.write_text("product head\n", encoding="utf-8")
+            git("add", "product.txt")
+            git("commit", "-qm", "product head")
+            product_head = git("rev-parse", "HEAD").stdout.strip()
+            head_path, head_raw = capture("product-head")
+            workflow = root / "documents/tools/workflowctl/README.md"
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text("workflow\n", encoding="utf-8")
+            git("add", "documents/tools/workflowctl/README.md")
+            git("commit", "-qm", "workflow follow-up")
+            current = git("rev-parse", "HEAD").stdout.strip()
+            current_path, current_raw = capture("current", event_id="IMPLEMENT-CURRENT")
+
+            def event(path: Path, raw: dict[str, object]) -> dict[str, object]:
+                environment = raw["environment"]
+                assert isinstance(environment, dict)
+                return {
+                    "evidence": [{"path": path.resolve().as_posix(), "digest": project_adapter.digest(path)}],
+                    "outcome": "pass",
+                    "tool_version": environment["tool_version"],
+                }
+
+            expected_binding = {
+                "implementation_event_id": "IMPLEMENT-CURRENT",
+                "profile": "verification",
+                "revision": current,
+            }
+            project_adapter._validate_session_v2_raw(
+                root, "SESSION-CURRENT-RAW", None, event(current_path, current_raw),
+                expected_revision=current, expected_binding=expected_binding,
+            )
+            for name, path, raw in (
+                ("checkpoint", checkpoint_path, checkpoint_raw),
+                ("product-head", head_path, head_raw),
+            ):
+                with self.subTest(stale=name), self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                    project_adapter._validate_session_v2_raw(
+                        root, "SESSION-CURRENT-RAW", None, event(path, raw),
+                        expected_revision=current, expected_binding=expected_binding,
+                    )
+            self.assertNotEqual(checkpoint, product_head)
+            self.assertNotEqual(product_head, current)
+
+    def test_checkpoint_revision_tree_oracle_is_shared_by_session_and_host_receipt(self) -> None:
+        temporary, root, _ledger_path, returned_event, raw_path, checkpoint, _canonical, _handoff = self.production_checkpoint_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger_path = Path(temporary.name) / "host-events.json"
+        ledger = workflowctl.load_event_ledger(ledger_path)
+        checkpoint_event = ledger[returned_event["id"]]
+        receipt = workflowctl.load_json(project_adapter.receipt_path(root, checkpoint_event))
+        relative = "documents/requirements/requirements.md"
+        checkpoint_digest = workflowctl.git_blob_digest(root, checkpoint, relative)
+        target = root / relative
+        target.write_text("# current worktree differs from checkpoint\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "commit", "-qm", "advance product bytes", "--only", relative],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        current_digest = project_adapter.digest(target)
+        self.assertNotEqual(checkpoint_digest, current_digest)
+        original_raw = workflowctl.load_json(raw_path)
+
+        def projected(raw: dict[str, object]) -> None:
+            projection = {
+                key: value for key, value in raw.items()
+                if key not in {"duration_ms", "ended_at", "started_at", "comparison_excludes", "comparison_projection_sha256"}
+            }
+            environment = projection["environment"]
+            assert isinstance(environment, dict)
+            projection["environment"] = {key: value for key, value in environment.items() if key != "cwd"}
+            raw["comparison_projection_sha256"] = "sha256:" + hashlib.sha256(
+                json.dumps(projection, ensure_ascii=False, sort_keys=True).encode()
+            ).hexdigest()
+
+        expected_binding = original_raw["binding"]
+        assert isinstance(expected_binding, dict)
+
+        def references(path: Path, raw: dict[str, object], *, outer_valid: bool = True) -> tuple[dict[str, object], dict[str, object], dict[str, dict[str, object]]]:
+            event = json.loads(json.dumps(checkpoint_event))
+            entry_digest = project_adapter.digest(path) if outer_valid else "sha256:" + "0" * 64
+            event["evidence"] = [{"path": path.resolve().as_posix(), "digest": entry_digest}]
+            receipt_value = json.loads(json.dumps(receipt))
+            receipt_value["evidence"] = event["evidence"]
+            variant_ledger = dict(ledger)
+            variant_ledger[event["id"]] = event
+            receipt_value["event_digest"] = workflowctl.event_digest(event)
+            receipt_value["upstream_events"] = workflowctl.upstream_event_digests(event, variant_ledger)
+            session_event = {
+                "evidence": event["evidence"],
+                "outcome": "pass",
+                "tool_version": raw["environment"]["tool_version"],
+            }
+            return session_event, receipt_value, variant_ledger
+
+        valid_raw = json.loads(json.dumps(original_raw))
+        valid_raw["input_digests"] = {relative: checkpoint_digest}
+        projected(valid_raw)
+        valid_path = raw_path.with_name("checkpoint-tree-valid.json")
+        valid_path.write_text(json.dumps(valid_raw, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        valid_path.chmod(0o600)
+        session_event, receipt_value, variant_ledger = references(valid_path, valid_raw)
+        project_adapter._validate_session_v2_raw(
+            root,
+            "SESSION-001",
+            None,
+            session_event,
+            expected_revision=checkpoint,
+            expected_binding=expected_binding,
+            allow_receipt_files=True,
+        )
+        workflowctl._validate_receipt_shape(root, receipt_value, variant_ledger, "checkpoint-verification")
+
+        variants = {
+            "tree": ({}, True),
+            "tree-plus-projection": ({"comparison_projection_sha256": "sha256:" + "0" * 64}, True),
+            "tree-plus-binding": ({"binding": {**expected_binding, "subject_id": "TASK-OTHER"}}, True),
+            "tree-plus-outer": ({}, False),
+        }
+        for name, (updates, outer_valid) in variants.items():
+            with self.subTest(name=name):
+                raw = json.loads(json.dumps(original_raw))
+                raw["input_digests"] = {relative: current_digest}
+                raw.update(updates)
+                if "comparison_projection_sha256" not in updates:
+                    projected(raw)
+                path = raw_path.with_name(f"checkpoint-tree-{name}.json")
+                path.write_text(json.dumps(raw, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                path.chmod(0o600)
+                session_event, receipt_value, variant_ledger = references(path, raw, outer_valid=outer_valid)
+                with self.assertRaises((project_adapter.SessionGateNotSatisfied, workflowctl.PrototypeError)):
+                    project_adapter._validate_session_v2_raw(
+                        root,
+                        "SESSION-001",
+                        None,
+                        session_event,
+                        expected_revision=checkpoint,
+                        expected_binding=expected_binding,
+                        allow_receipt_files=True,
+                    )
+                with self.assertRaises(workflowctl.PrototypeError):
+                    workflowctl._validate_receipt_shape(
+                        root, receipt_value, variant_ledger, "checkpoint-verification",
+                    )
 
     def test_duplicate_json_key_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

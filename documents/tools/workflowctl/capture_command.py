@@ -16,12 +16,58 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import workflowctl as engine
+
 
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def digest(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def canonical_input(root: Path, value: Path) -> tuple[str, Path]:
+    """Normalize an --input path while rejecting symlinked components."""
+    lexical = value if value.is_absolute() else root / value
+    lexical = Path(os.path.abspath(lexical))
+    resolved_root = root.resolve()
+    root_alias = None
+    cursor = lexical
+    while True:
+        if Path(os.path.realpath(cursor)) == resolved_root:
+            root_alias = cursor
+            break
+        if cursor == cursor.parent:
+            break
+        cursor = cursor.parent
+    if root_alias is None:
+        raise ValueError("input path must be inside the repository")
+    cursor = root_alias
+    for component in lexical.relative_to(root_alias).parts:
+        cursor /= component
+        if cursor.is_symlink():
+            raise ValueError("input path may not use symlinks")
+    # Resolve only the platform's repository-root alias (for example /var ->
+    # /private/var on macOS); the component walk above rejects project links.
+    lexical = Path(os.path.realpath(lexical))
+    try:
+        relative = lexical.relative_to(resolved_root)
+    except ValueError as error:
+        raise ValueError("input path must be inside the repository") from error
+    canonical = engine.canonical_root_relative_path(relative.as_posix())
+    return canonical, root / canonical
+
+
+def regular_worktree_file(root: Path, path: Path) -> None:
+    cursor = path
+    while cursor != root:
+        info = cursor.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError("input path may not use symlinks")
+        cursor = cursor.parent
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("input path must be a regular file")
 
 
 def main() -> int:
@@ -70,6 +116,21 @@ def main() -> int:
     status = subprocess.run(["git", "status", "--porcelain=v1"], capture_output=True, check=False, cwd=root)
     status_lines = status.stdout.decode(errors="replace").splitlines() if status.returncode == 0 else []
     observed_revision = revision.stdout.decode(errors="replace").strip() if revision.returncode == 0 else "unavailable"
+    input_digests: dict[str, str] = {}
+    try:
+        for input_value in args.input:
+            relative, input_path = canonical_input(root, input_value)
+            if relative in input_digests:
+                raise ValueError("duplicate canonical input path")
+            regular_worktree_file(root, input_path)
+            expected = engine.git_blob_digest(root, observed_revision, relative)
+            actual = digest(input_path)
+            if actual != expected:
+                raise ValueError(f"input bytes do not match observed Git revision: {relative}")
+            input_digests[relative] = actual
+    except (OSError, ValueError, engine.PrototypeError) as error:
+        print(f"invalid --input evidence: {error}", file=sys.stderr)
+        return 2
     binding = None
     if args.profile == "checkpoint-verification":
         required_binding = {
@@ -127,7 +188,7 @@ def main() -> int:
             "tool_version": (version.stdout or version.stderr).decode(errors="replace").splitlines()[0] if (version.stdout or version.stderr) else "unavailable",
         },
         "exit_code": completed.returncode,
-        "input_digests": {str(path): digest(path) for path in sorted(args.input)},
+        "input_digests": dict(sorted(input_digests.items())),
         "repository": root.as_posix(),
         "revision": observed_revision,
         "schema_version": 1,
@@ -140,10 +201,8 @@ def main() -> int:
         evidence["binding"] = binding
     projection = {key: value for key, value in evidence.items() if key not in {"duration_ms", "ended_at", "started_at"}}
     projection["environment"] = {key: value for key, value in projection["environment"].items() if key != "cwd"}
-    root = args.root.resolve()
     projection["input_digests"] = {
-        str(Path(path).resolve().relative_to(root)): value
-        for path, value in evidence["input_digests"].items()
+        path: value for path, value in evidence["input_digests"].items()
     }
     evidence["comparison_excludes"] = ["duration_ms", "started_at", "ended_at", "environment.cwd", "absolute input root"]
     evidence["comparison_projection_sha256"] = "sha256:" + hashlib.sha256(json.dumps(projection, ensure_ascii=False, sort_keys=True).encode()).hexdigest()

@@ -8,10 +8,12 @@ expected:
   - pairの閉包より後、preflightより前に置かれた開始済みattemptは、base_revisionがcheckpoint、checkpointがheadの祖先、frozen phaseのcurrent_revisionがrepo HEAD、post-head workflow-only chain、changed paths/blob/clean、retry/currentness/identityが成立する場合だけfrozen basisでverification/conformanceまで継続する。
   - host ledgerとsession evidence v2で同じphase境界を適用し、session evidenceからdurable gateを生成しない。
   - 実Gitで`base < head < current == HEAD`のsession/host status・checkを通し、verification captureへimplementation event ID/profile/current revision bindingを付けてvalidatorまで通す。
+  - checkpoint/current revision別のraw input Git-tree binding、canonical key、Git object type、capture duplicate/outside/symlink/dirty、outer/projection/binding改変をtable-drivenで検査する。
   - "`head == current`の通常・historical attemptでは既存event shapeとcommit履歴互換を維持し、post-head限定検査を適用しない。"
 forbidden:
   - HEAD進行後にstale pairだけで新しいpreflightをpassまたは複数Taskをstartする。
   - frozen attemptのbase/head/blob/clean/order/identity検証を省略する。
   - checkpoint pairをimplementation、completion、Feature外部依存の証明へ昇格する。
   - verification captureをcurrent revision bindingなしでfrozen attemptのraw evidenceとして受理する。
+  - checkpoint rawのinput digestをcurrent worktreeから再計算し、checkpoint revisionのGit blob不一致を見逃す。
 related_issue: user-approved-checkpoint-attestation-phase-sensitive

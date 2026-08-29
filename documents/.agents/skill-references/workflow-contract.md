@@ -65,7 +65,7 @@ prepare/bindは同receipt rootの`.staging`だけを更新する。fixtureは独
 
 checkpoint依存のTask解放は、同一active sessionでcurrentなcheckpoint attestationが直接証明したTaskだけを`dependency_attested_tasks_in_current_session`へ投影する。この投影は依存Taskの開始判断にのみ使い、`implementation_completed_tasks_in_current_session`、`session_completed_features`、通常の`implementation-completion`、host ledgerのcompletion、または別Featureの`external_dependencies`を生成・更新・代替しない。checkpoint attestationだけ、部分的なTask群、会話上の自己申告、過去sessionや過去implementationの帰属から、Task/Feature completionや外部依存の充足を導出してはならない。
 
-checkpoint検査は`approval`、checkpoint revision、canonical bytes、handoff bytes、active session identity、repositoryとcurrent HEAD、raw evidenceのowner/mode/symlink/revision/digest、event参照順、identity分離、retry chainをすべて照合する。いずれかが欠落・stale・不一致・unknownなら成功投影を出力せず、対象subject・mode・gateを再開checkpointとして保持する。既存の`host_ledger` receiptとsession evidence schema v1/v2は互換維持し、checkpoint attestationをhost receiptやdurableなstart/completion gateへ昇格させない。
+checkpoint検査は`approval`、checkpoint revision、canonical bytes、handoff bytes、active session identity、repositoryとcurrent HEAD、raw evidenceのowner/mode/symlink/revision/digest、raw inputのcanonical root-relative keyとcheckpoint Git regular blob bytes、event参照順、identity分離、retry chainをすべて照合する。いずれかが欠落・stale・不一致・unknownなら成功投影を出力せず、対象subject・mode・gateを再開checkpointとして保持する。通常／post-head verification rawはcurrent revisionのGit regular blobへ束縛し、検証時の作業ツリー内容を過去revisionの代用にしない。既存の`host_ledger` receiptとsession evidence schema v1/v2は互換維持し、checkpoint attestationをhost receiptやdurableなstart/completion gateへ昇格させない。
 
 ## Outcome routing
 

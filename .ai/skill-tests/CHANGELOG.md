@@ -2,6 +2,8 @@
 
 ## 2026-08-29
 
+- `workflowctl`のraw input digest検証がcheckpoint rawを検証時のcurrent worktreeへ照合し、checkpoint時点のGit内容を保証できなかった。Root Causeはcapture producerとsession/host receipt oracleがrevision tree bindingを共有せず、absolute/非canonical input keyもprojectionへ混入し得たこと。共通Git tree helper（exact commit、root-relative lexical path、100644/100755 regular blob、bytes sha256）を追加し、capture時のworktree bytes一致確認、checkpoint/current revision別binding、session/host receipt同一oracle、欠落・非regular・symlink・digest偽造の回帰を追加した。
+
 - `implementation-orchestrator`、`implementation-assurance-review`、`impl-project-verification`: frozen attemptの実Git経路で`head == current`を誤って要求し、session/host status・checkが停止していた。Root Causeはfrozen phaseと通常・historical互換phaseを同じHEAD条件で扱っていたこと、およびworkflowctlが要求するverification bindingをcapture producerが生成できなかったこと。frozen時だけ共有history validatorとpost-head allowlistを適用し、`current == HEAD`・blob不変性・host receipt除外を検査、公式captureにimplementation event ID/profile/current revision bindingを追加した。実Gitのsession/host正例、ordinary/historical互換、13-path allowlist境界、modify→revert・rename/delete/type-change、capture→validator接続を回帰シナリオ化した。
 
 - `implementation-orchestrator`、`implementation-assurance-review`、`impl-project-verification`: checkpoint attestationをphase-sensitiveに整理した。HEAD一致時だけpairを依存解放・新規preflightへ再利用し、HEAD advance後のstale pair横展開を禁止する一方、pair closure→preflight→implementationの順で既開始のattemptはcheckpoint base、HEAD/ancestry、changed paths/blob/clean、retry/currentness/identityを再検証してfrozen basisで継続する回帰シナリオを追加した。

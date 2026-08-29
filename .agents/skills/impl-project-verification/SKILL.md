@@ -9,7 +9,7 @@ description: topic2htmlのGo、React、PostgreSQL、外部境界を横断するt
 
 - Feature実装Skillが所有する局所testを奪わず、複数component/境界を跨ぐmatrixとfixtureを所有する。
 - approved acceptanceからunit、integration、HTTP、migration、E2Eの必要範囲を決める。
-- command、cwd、tool version、git revision、base/head、input/output checksum、exit、untracked/generated分類をraw evidenceへexclusive-createする。
+- command、cwd、tool version、git revision、base/head、input/output checksum、exit、untracked/generated分類をraw evidenceへexclusive-createする。`--input`はcanonical root-relative keyへ正規化し、capture時worktree bytesと観測revisionのGit regular blob（100644/100755）を一致確認する。
 - `pass`は全required command 0、`failed`は少なくとも一つの非0 evidenceと対応させる。
 - verification eventをcurrent implementation event IDへ結び付ける。retry後に旧verificationを再利用しない。
 - 実行matrix自体はSkillを使わないCIでも必要なためroot script/Taskfileが所有する。
