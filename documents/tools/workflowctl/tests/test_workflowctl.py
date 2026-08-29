@@ -5,9 +5,11 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -86,6 +88,66 @@ class WorkflowPrototypeTest(unittest.TestCase):
         path = root / "session-evidence.json"
         workflowctl.atomic_write_json(path, value)
         return path, value
+
+    def session_v2_append_fixture(self, root: Path, directory: Path) -> tuple[Path, dict, dict]:
+        feature_id = "FEAT-002"
+        canonical = workflowctl.subject_digest(root, sorted(project_adapter.canonical_scope(root, feature_id)))
+        checkpoint = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        handoff = project_adapter.digest(root / "documents/features/FEAT-002/implementation-handoff.json")
+        value = {
+            "canonical_digest": canonical,
+            "checkpoint_canonical_digest": project_adapter._git_tree_digest(root, checkpoint, set(project_adapter.canonical_scope(root, feature_id))),
+            "checkpoint_handoff_digest": handoff,
+            "checkpoint_revision": checkpoint,
+            "events": [],
+            "handoff_digest": handoff,
+            "repository": root.resolve().as_posix(),
+            "schema_version": 2,
+            "session_id": "SESSION-001",
+        }
+        for number, event_type, outcome, identity in (
+            (1, "feature-design", "completed", "append-designer"),
+            (2, "feature-assurance-provenance", "pass", "append-provenance"),
+            (3, "feature-assurance-implementability", "pass", "append-implementability"),
+            (4, "human-approval", "approved", "append-approver"),
+        ):
+            event = {
+                "canonical_digest": canonical,
+                "feature_id": feature_id,
+                "id": f"APPEND-{number}",
+                "identity": identity,
+                "outcome": outcome,
+                "sequence": 1,
+                "session_id": "SESSION-001",
+                "subject_id": feature_id,
+                "type": event_type,
+                "workflow_sequence": number,
+            }
+            if event_type == "feature-assurance-provenance":
+                event["design_event_id"] = "APPEND-1"
+            elif event_type == "feature-assurance-implementability":
+                event.update({"design_event_id": "APPEND-1", "provenance_event_id": "APPEND-2"})
+            elif event_type == "human-approval":
+                event.update({
+                    "conversation_message_id": "APPEND-MSG",
+                    "implementability_event_id": "APPEND-3",
+                    "provenance_event_id": "APPEND-2",
+                    "source": "platform-human-event",
+                })
+            value["events"].append(event)
+        retry = dict(value["events"][-1])
+        retry.update({
+            "conversation_message_id": "承認\n\\\"quoted\"",
+            "id": "APPEND-5",
+            "identity": "append-approver-retry",
+            "sequence": 2,
+            "supersedes": "APPEND-4",
+            "workflow_sequence": 5,
+        })
+        evidence = directory / "session-v2.json"
+        evidence.write_bytes(workflowctl._stable_bytes(value))
+        evidence.chmod(0o600)
+        return evidence, value, retry
 
     def write_verification_evidence(self, root: Path, name: str, revision: str, exit_code: int) -> dict[str, str]:
         path = root / "evidence" / "runs" / name
@@ -1762,6 +1824,242 @@ class WorkflowPrototypeTest(unittest.TestCase):
                 project_adapter._regular_temp_file(symlink, root)
             with self.assertRaises(project_adapter.SessionGateNotSatisfied):
                 project_adapter._session_v2_subject({"subject_id": "TASK-002-03", "feature_id": "FEAT-001"})
+
+    def test_session_evidence_v2_append_is_locked_validated_and_atomic(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, value, retry = self.session_v2_append_fixture(root, Path(directory))
+            original = evidence.read_bytes()
+            lock_path = Path(str(evidence) + ".lock")
+            dry = project_adapter.append_session_event(root, evidence, retry, dry_run=True)
+            self.assertFalse(dry["changed"])
+            self.assertEqual(evidence.read_bytes(), original)
+            self.assertTrue(lock_path.is_file())
+            self.assertEqual(stat.S_IMODE(lock_path.stat().st_mode), 0o600)
+            project_adapter.append_session_event(root, evidence, retry)
+            appended = project_adapter._session_json_bytes(evidence.read_bytes(), "session evidence")
+            self.assertEqual(appended["events"][:4], value["events"])
+            self.assertEqual(appended["events"][-1]["conversation_message_id"], retry["conversation_message_id"])
+            self.assertEqual(appended["events"][-1]["workflow_sequence"], 5)
+            after = evidence.read_bytes()
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter.append_session_event(root, evidence, retry)
+            self.assertEqual(evidence.read_bytes(), after)
+
+    def test_session_evidence_v2_append_cli_accepts_json_file_and_stdin(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, _value, retry = self.session_v2_append_fixture(root, Path(directory))
+            event_path = Path(directory) / "event.json"
+            event_path.write_bytes(workflowctl._stable_bytes(retry))
+            event_path.chmod(0o600)
+            command = [
+                sys.executable,
+                str(PROTOTYPE_ROOT / "project_adapter.py"),
+                "append-session-event",
+                str(root),
+                "--session-evidence",
+                str(evidence),
+            ]
+            file_result = subprocess.run([*command, "--event", str(event_path)], capture_output=True, text=True, check=False)
+            self.assertEqual(file_result.returncode, 0, file_result.stderr)
+            stdin_retry = dict(retry)
+            stdin_retry.update({
+                "conversation_message_id": "stdin-event",
+                "id": "APPEND-6",
+                "identity": "append-approver-stdin",
+                "sequence": 3,
+                "supersedes": "APPEND-5",
+                "workflow_sequence": 6,
+            })
+            stdin_result = subprocess.run(
+                [*command, "--event", "-"],
+                input=json.dumps(stdin_retry, ensure_ascii=False),
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"},
+            )
+            self.assertEqual(stdin_result.returncode, 0, stdin_result.stderr)
+            appended = workflowctl.load_json(evidence)
+            self.assertEqual([event["id"] for event in appended["events"][-2:]], ["APPEND-5", "APPEND-6"])
+
+    def test_session_evidence_v2_append_rejects_concurrent_lost_update(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, _value, retry = self.session_v2_append_fixture(root, Path(directory))
+            other = dict(retry)
+            other.update({"id": "APPEND-5-OTHER", "identity": "append-approver-other"})
+            barrier = threading.Barrier(3)
+            results: list[str] = []
+
+            def worker(candidate: dict) -> None:
+                barrier.wait()
+                try:
+                    project_adapter.append_session_event(root, evidence, candidate)
+                    results.append("pass")
+                except project_adapter.engine.PrototypeError:
+                    results.append("rejected")
+
+            threads = [threading.Thread(target=worker, args=(candidate,)) for candidate in (retry, other)]
+            for thread in threads:
+                thread.start()
+            barrier.wait()
+            for thread in threads:
+                thread.join(timeout=30)
+                self.assertFalse(thread.is_alive())
+            self.assertCountEqual(results, ["pass", "rejected"])
+            appended = workflowctl.load_json(evidence)
+            self.assertEqual(len(appended["events"]), 5)
+            self.assertIn(appended["events"][-1]["id"], {"APPEND-5", "APPEND-5-OTHER"})
+
+    def test_session_evidence_v2_append_rejects_malformed_chain_and_binding(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        mutations = {
+            "sequence": lambda event: event.update({"sequence": 3}),
+            "supersedes": lambda event: event.update({"supersedes": "APPEND-3"}),
+            "reference": lambda event: event.update({"implementability_event_id": "MISSING"}),
+            "identity": lambda event: event.update({"identity": "append-designer"}),
+            "binding": lambda event: event.update({"canonical_digest": "sha256:" + "0" * 64}),
+        }
+        for label, mutate in mutations.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                evidence, _value, retry = self.session_v2_append_fixture(root, Path(directory))
+                original = evidence.read_bytes()
+                mutate(retry)
+                with self.assertRaises(project_adapter.engine.PrototypeError):
+                    project_adapter.append_session_event(root, evidence, retry)
+                self.assertEqual(evidence.read_bytes(), original)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, value, retry = self.session_v2_append_fixture(root, Path(directory))
+            malformed_event = Path(directory) / "malformed-event.json"
+            malformed_event.write_bytes(b"{malformed")
+            malformed_event.chmod(0o600)
+            original = evidence.read_bytes()
+            self.assertEqual(project_adapter.main([
+                "append-session-event", str(root), "--session-evidence", str(evidence),
+                "--event", str(malformed_event),
+            ]), 2)
+            self.assertEqual(evidence.read_bytes(), original)
+            evidence.write_bytes(b"{malformed")
+            evidence.chmod(0o600)
+            original = evidence.read_bytes()
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter.append_session_event(root, evidence, retry)
+            self.assertEqual(evidence.read_bytes(), original)
+            value["schema_version"] = 1
+            evidence.write_bytes(workflowctl._stable_bytes(value))
+            original = evidence.read_bytes()
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter.append_session_event(root, evidence, retry)
+            self.assertEqual(evidence.read_bytes(), original)
+
+    def test_session_evidence_v2_append_rejects_unsafe_paths_and_modes(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            evidence, _value, retry = self.session_v2_append_fixture(root, base)
+            evidence.chmod(0o644)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.append_session_event(root, evidence, retry)
+            evidence.chmod(0o600)
+
+            link = base / "evidence-link.json"
+            link.symlink_to(evidence)
+            with self.assertRaises(project_adapter.SessionGateNotSatisfied):
+                project_adapter.append_session_event(root, link, retry)
+
+            real_parent = base / "real-parent"
+            real_parent.mkdir(mode=0o700)
+            nested_evidence, _value, nested_retry = self.session_v2_append_fixture(root, real_parent)
+            linked_parent = base / "linked-parent"
+            linked_parent.symlink_to(real_parent, target_is_directory=True)
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter.append_session_event(root, linked_parent / nested_evidence.name, nested_retry)
+
+            lock_path = Path(str(evidence) + ".lock")
+            lock_target = base / "lock-target"
+            lock_target.write_bytes(b"")
+            lock_target.chmod(0o600)
+            lock_path.symlink_to(lock_target)
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter.append_session_event(root, evidence, retry)
+            lock_path.unlink()
+            lock_path.write_bytes(b"")
+            lock_path.chmod(0o644)
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter.append_session_event(root, evidence, retry)
+
+            candidate = base / "candidate.json"
+            candidate.write_bytes(workflowctl._stable_bytes(retry))
+            candidate.chmod(0o644)
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter._read_session_event_file(candidate)
+            candidate.chmod(0o600)
+            candidate_link = base / "candidate-link.json"
+            candidate_link.symlink_to(candidate)
+            with self.assertRaises(project_adapter.engine.PrototypeError):
+                project_adapter._read_session_event_file(candidate_link)
+
+    def test_session_evidence_v2_append_replace_and_fsync_failure_contract(self) -> None:
+        root = PROTOTYPE_ROOT.parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, _value, retry = self.session_v2_append_fixture(root, Path(directory))
+            original = evidence.read_bytes()
+            with mock.patch.object(project_adapter.os, "replace", side_effect=OSError("replace failed")):
+                with self.assertRaisesRegex(project_adapter.engine.PrototypeError, "before replacement"):
+                    project_adapter.append_session_event(root, evidence, retry)
+            self.assertEqual(evidence.read_bytes(), original)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, _value, retry = self.session_v2_append_fixture(root, Path(directory))
+            original = evidence.read_bytes()
+            real_fsync = os.fsync
+            calls = 0
+
+            def fail_first_directory_fsync(descriptor: int) -> None:
+                nonlocal calls
+                calls += 1
+                if calls == 4:
+                    raise OSError("directory fsync failed")
+                real_fsync(descriptor)
+
+            with mock.patch.object(project_adapter.os, "fsync", side_effect=fail_first_directory_fsync):
+                with self.assertRaisesRegex(project_adapter.engine.PrototypeError, "original bytes restored"):
+                    project_adapter.append_session_event(root, evidence, retry)
+            self.assertEqual(evidence.read_bytes(), original)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence, _value, retry = self.session_v2_append_fixture(root, Path(directory))
+            real_replace = os.replace
+            real_fsync = os.fsync
+            replace_calls = 0
+            fsync_calls = 0
+
+            def fail_rollback_replace(*args, **kwargs) -> None:
+                nonlocal replace_calls
+                replace_calls += 1
+                if replace_calls == 2:
+                    raise OSError("rollback replace failed")
+                real_replace(*args, **kwargs)
+
+            def fail_directory_fsync(descriptor: int) -> None:
+                nonlocal fsync_calls
+                fsync_calls += 1
+                if fsync_calls == 4:
+                    raise OSError("directory fsync failed")
+                real_fsync(descriptor)
+
+            with (
+                mock.patch.object(project_adapter.os, "replace", side_effect=fail_rollback_replace),
+                mock.patch.object(project_adapter.os, "fsync", side_effect=fail_directory_fsync),
+            ):
+                with self.assertRaisesRegex(project_adapter.engine.PrototypeError, "CRITICAL.*indeterminate"):
+                    project_adapter.append_session_event(root, evidence, retry)
+            recovery = list(Path(directory).glob(".session-v2.json.recovery.*"))
+            self.assertTrue(recovery)
+            self.assertTrue(all(path.read_bytes() for path in recovery))
 
     def test_session_evidence_v2_cli_gates_use_only_current_session_projection(self) -> None:
         root = PROTOTYPE_ROOT.parents[2]

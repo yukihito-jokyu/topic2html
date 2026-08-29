@@ -40,6 +40,8 @@ v2の実装changed pathsはGit tree上でregular fileとして存在するもの
 
 `session_evidence`はOSの一時directoryに置く構造化入力であり、repository内のledger、receipt、canonical、derived viewではない。Scriptはrepository、Feature、event順序、outcome、identity分離、current canonical digestに加え、入力のsession IDがhostからprocessへ注入されたactive session identity（現行Codex adapterでは`CODEX_SESSION_ID`）と一致することを検査する。host session identityがない場合、または過去sessionの入力はgate不成立とし、出力を作らない。利用者へJSON、digest、session ID、state enumの編集を求めない。session終了またはcanonical変更後は再利用せず、独立review二件と明示承認を再取得する。Task graph、Acceptance ownership、handoff、repository構造の検査はmodeに関係なく維持する。
 
+schema v2 eventの追加は`project_adapter.py append-session-event`だけで行う。候補をlock取得前のsnapshotへ連結せず、persistent lock後の現行再読込、全体validator、prefix不変・末尾一件、global/type/subject sequence、retry/reference/identity bindingを通す。evidence parent/ancestor、evidence/lock、候補fileのowner/mode/symlinkをfail-closedに検査し、同一directoryのfsync済みatomic replaceを要求する。replace前failureは元bytesを保持し、replace後のdurability failureはrollback成功時だけ元へ復元する。rollback不成功はdurability不明のcritical failureとし、復旧artifactを削除しない。`--dry-run`もpersistent lockを取得して現行を再読込するが本体を変更せず、shell置換・手編集・repository内session evidenceを許可しない。
+
 ## Receipt lifecycle
 
 ```text

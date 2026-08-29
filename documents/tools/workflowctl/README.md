@@ -16,6 +16,18 @@ host/orchestratorが提供するevent ledgerに対し、`prepare-receipt`→`bin
 - `rebuild-indexes`: contract/task indexとhandoffをcanonical markerから再生成する。
 - `doctor`: repairable cacheを再生成してからgateを再検査する。
 
+schema v2の一時session evidenceへイベントを追加するときは、候補イベントを別のowner-managed JSONまたは標準入力から渡す。`append-session-event`はpersistent lock取得後に現行envelopeを再読込し、候補を全体検証してから一件だけatomic appendする。
+
+```sh
+python3 documents/tools/workflowctl/project_adapter.py append-session-event . \
+  --session-evidence /absolute/path/to/session-evidence.json \
+  --event /absolute/path/to/event.json
+python3 documents/tools/workflowctl/project_adapter.py append-session-event . \
+  --session-evidence /absolute/path/to/session-evidence.json --event - --dry-run < event.json
+```
+
+この操作はschema v2専用で、現行イベントのprefix、`workflow_sequence`、type/subject retry、参照順、identity分離、session/repository/canonical bindingをfail-closedに検査する。標準入力以外の候補もowner-only regular file（0600）として扱い、session evidenceのparent/ancestor（0700）、evidence/lock（0600）、symlink、ownerを検査する。`--dry-run`もpersistent lockを作成・取得して現行を再読込するが、session evidence本体は変更しない。replace前の失敗は元bytesを保持し、replace後のdirectory fsync失敗はrollback成功時だけ元bytesへ復元する。rollbackも失敗した場合はdurability不明のcritical failureとして復旧artifactを保持する。shell置換や手編集でenvelopeを更新せず、このCLIと既存validatorを使用する。
+
 verification eventは`capture_command.py`がexclusive-createしたraw evidenceのpath/digestを持つ。`--input`はroot-relative canonical keyへ正規化し、capture時の作業ツリーbytesが観測revisionのGit regular blob（100644/100755）と一致しない場合はfail-closedとする。checkpoint rawのinput digestはcheckpoint revision、通常／frozen post-head verification rawのinput digestはcurrent revisionのGit treeへ束縛する（検証時の作業ツリー再計算には依存しない）。frozen attemptのように実装head後のcurrent revisionで検証する場合は、`--implementation-event-id <id> --revision <current>`を指定して`implementation_event_id`・`profile=verification`・current `revision` bindingを生成する。receipt封印時にargv、exit、root-relative cwd、git revision、Git tree input digest、evidence digest、bindingを再検査し、実装headと一致しない結果をpassにしない。bindingなしの既存通常captureは互換維持する。
 
 session evidenceはschema v1をplanning-ready互換入力として維持し、schema v2はOS一時領域の同一envelopeからcurrent-session-onlyのTask/Feature投影を導出する。v2はplanning、checkpoint-verification、checkpoint-conformance、preflight、implementation、verification、conformanceの順序・参照・retryをfail-closedに検査する。checkpoint検証は`approval_event_id`、planning checkpointと一致する`observed_revision`、既存raw evidence、`tool_version`、機械可読binding（profile、subject/feature、checkpoint、canonical、handoff）を束縛し、checkpoint conformanceはcurrent checkpoint検証と承認を束縛する（raw evidenceはcheckpoint-verificationだけが所有）。host ledger経路では両者を通常のverification/conformanceとは別event・別receiptとして扱う。current pairかつTaskのlocal依存DAG順を満たした場合だけ`dependency_attested_tasks_in_current_session`へ投影し、attested Task自身のpair単独start/completion、Feature完了、外部Feature依存の解除には使わない。active `CODEX_SESSION_ID`、canonical/repository、Git ancestry/blob、raw evidenceの所有者・mode・symlink・実行情報もfail-closedに検査する。出力は`*_in_current_session`、`dependency_attested_tasks_in_current_session`、`session_completed_features`だけを導出し、repository内のsession evidence/output、host receipt、ledger、durable gateを拒否する。

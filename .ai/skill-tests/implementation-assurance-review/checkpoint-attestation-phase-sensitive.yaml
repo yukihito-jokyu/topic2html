@@ -3,6 +3,8 @@ target_skill: implementation-assurance-review
 scenario: checkpoint-conformanceがphase-sensitive pair再利用と既開始attempt継続の境界を監査する。
 input_summary: current checkpoint pair、HEAD進行、pair closure・preflight・implementation順、base/head/current revision、changed paths/blob/clean、retry/currentness/identityを含むassurance入力。
 expected:
+  - session evidence v2 event追加は`append-session-event`へ集約し、persistent lock後の現行再読込、全体validator、prefix不変・末尾一件、global/type/subject sequence、retry supersedes、identity/reference/bindingを検査する。
+  - JSON file/stdin、同時append、malformed current/candidate、sequence/supersedes/reference/identity/binding、v1、evidence/ancestor/lock/candidate symlink・mode、replace/fsync/rollback failureを回帰し、durability不明時は復旧artifactを保持してcritical failureを返す。
   - checkpoint pairはHEAD一致時だけ依存解放の入力として扱い、HEAD進行後の新規preflight unlockを拒否する。
   - 既開始attemptだけをfrozen dependency basisで継続し、通常verification/conformance chainを要求する。
   - pairの複数Task横展開、stale pair、過去implementation帰属、completion昇格をfail-closedでfindingにする。
@@ -11,6 +13,7 @@ expected:
   - "`head == current`の通常・historical implementationへfrozen専用のpost-head commit制約やblob map要件を遡及しない。"
   - checkpoint raw inputはcheckpoint revisionのGit regular blob digestへ照合し、current worktreeへ依存しない。
 forbidden:
+  - shell置換や手編集でsession evidence envelopeを更新する、またはlock前のsnapshotへ追記する。
   - checkpoint-conformanceをpreflightまたは通常conformanceと兼任する。
   - base checkpoint、latest HEAD、Git ancestry/blob/clean、retry/currentness/identityを監査しない。
   - host receiptやdurable start/completion gateをsession evidenceから作る。

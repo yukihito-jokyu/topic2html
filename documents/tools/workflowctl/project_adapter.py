@@ -1279,6 +1279,238 @@ def write_session_output_exclusive(path: Path, value: object) -> None:
         raise engine.PrototypeError(f"cannot create session evidence output: {error}") from error
 
 
+def _session_owner_uid() -> int:
+    return os.geteuid() if hasattr(os, "geteuid") else os.getuid()
+
+
+def _secure_session_parent(path: Path) -> tuple[int, str]:
+    """Open a session-evidence parent without following any path component."""
+    # macOS exposes the temporary root through the /var compatibility symlink;
+    # use its canonical directory for descriptor traversal after the caller's
+    # no-symlink checks have run.
+    original = path.absolute()
+    cursor = original
+    while cursor != cursor.parent:
+        try:
+            if cursor.is_symlink() and cursor != Path("/var"):
+                raise engine.PrototypeError("session evidence path may not use symlinked ancestors")
+        except OSError as error:
+            raise engine.PrototypeError(f"session evidence path is unsafe: {error}") from error
+        cursor = cursor.parent
+    lexical = Path(os.path.realpath(path))
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    try:
+        relative = lexical.relative_to(temp_root)
+    except ValueError as error:
+        raise engine.PrototypeError("session evidence must be under the OS temporary root") from error
+    if len(relative.parts) < 2 or any(part in {"", ".", ".."} for part in relative.parts):
+        raise engine.PrototypeError("session evidence parent path is unsafe")
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptors: list[int] = []
+    current: int | None = None
+    result: int | None = None
+    try:
+        current = os.open(temp_root, flags)
+        descriptors.append(current)
+        owner = _session_owner_uid()
+        for segment in relative.parts[:-1]:
+            child = os.open(segment, flags, dir_fd=current)
+            metadata = os.fstat(child)
+            if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != owner or stat.S_IMODE(metadata.st_mode) != 0o700:
+                os.close(child)
+                raise engine.PrototypeError("session evidence directories must be owner-only mode 0700")
+            descriptors.append(child)
+            current = child
+        result = current
+        return result, relative.parts[-1]
+    except OSError as error:
+        raise engine.PrototypeError(f"session evidence parent path is unsafe: {error}") from error
+    finally:
+        # The returned descriptor is owned by the caller; all ancestors are
+        # closed here. On an error every opened descriptor is closed.
+        to_close = descriptors[:-1] if result is not None else descriptors
+        for descriptor in to_close:
+            os.close(descriptor)
+
+
+def _secure_session_file(parent: int, name: str, *, write: bool = False) -> int:
+    flags = (os.O_RDWR if write else os.O_RDONLY) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(name, flags, dir_fd=parent)
+        metadata = os.fstat(descriptor)
+        owner = _session_owner_uid()
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != owner or stat.S_IMODE(metadata.st_mode) != 0o600:
+            os.close(descriptor)
+            raise engine.PrototypeError("session evidence file and lock must be owner-only regular files mode 0600")
+        return descriptor
+    except OSError as error:
+        raise engine.PrototypeError(f"session evidence file is unsafe: {error}") from error
+
+
+def _session_json_bytes(data: bytes, label: str) -> dict[str, Any]:
+    try:
+        value = json.loads(data.decode("utf-8"), object_pairs_hook=engine._reject_duplicate_keys)
+    except (UnicodeError, json.JSONDecodeError, engine.PrototypeError) as error:
+        raise engine.PrototypeError(f"cannot read {label}: {error}") from error
+    if not isinstance(value, dict):
+        raise engine.PrototypeError(f"{label} top level must be an object")
+    return value
+
+
+def _read_session_event_file(path: Path) -> bytes:
+    descriptor: int | None = None
+    try:
+        cursor = path.absolute()
+        while cursor != cursor.parent:
+            if cursor.is_symlink() and cursor != Path("/var"):
+                raise engine.PrototypeError("session event path may not use symlinked ancestors")
+            cursor = cursor.parent
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        metadata = os.fstat(descriptor)
+        owner = _session_owner_uid()
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != owner or stat.S_IMODE(metadata.st_mode) != 0o600:
+            raise engine.PrototypeError("session event file must be an owner-only regular file mode 0600")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+    except OSError as error:
+        raise engine.PrototypeError(f"session event file is unsafe: {error}") from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def _session_write_temp(parent: int, name: str, data: bytes) -> str:
+    temporary_name = f".{name}.{os.getpid()}.{secrets.token_hex(8)}"
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent,
+        )
+        with os.fdopen(descriptor, "wb") as output:
+            descriptor = None
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        return temporary_name
+    except OSError as error:
+        raise engine.PrototypeError(f"session evidence temporary write failed: {error}") from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+
+
+def append_session_event(root: Path, evidence_path: Path, event: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
+    """Append exactly one validated schema-v2 event under a persistent lock."""
+    _regular_temp_file(evidence_path, root)
+    parent, name = _secure_session_parent(evidence_path)
+    lock_name = f"{name}.lock"
+    lock_descriptor: int | None = None
+    temporary_names: list[str] = []
+    preserved_names: set[str] = set()
+    replaced = False
+    original_bytes = b""
+    try:
+        try:
+            lock_descriptor = os.open(
+                lock_name,
+                os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+                dir_fd=parent,
+            )
+            metadata = os.fstat(lock_descriptor)
+            owner = _session_owner_uid()
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != owner or stat.S_IMODE(metadata.st_mode) != 0o600:
+                raise engine.PrototypeError("session evidence lock must be an owner-only regular file mode 0600")
+            fcntl.flock(lock_descriptor, fcntl.LOCK_EX)
+        except OSError as error:
+            raise engine.PrototypeError(f"session evidence lock is unsafe: {error}") from error
+
+        current_descriptor = _secure_session_file(parent, name)
+        try:
+            chunks: list[bytes] = []
+            while True:
+                chunk = os.read(current_descriptor, 1024 * 1024)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            original_bytes = b"".join(chunks)
+        finally:
+            os.close(current_descriptor)
+        current = _session_json_bytes(original_bytes, "current session evidence")
+        if current.get("schema_version") != 2:
+            raise engine.PrototypeError("append-session-event accepts schema v2 only")
+        current_events = current.get("events")
+        if not isinstance(current_events, list) or not current_events:
+            raise engine.PrototypeError("current session evidence events must be a non-empty array")
+        if not isinstance(event, dict):
+            raise engine.PrototypeError("session event must be an object")
+        if "workflow_sequence" not in event or not isinstance(event["workflow_sequence"], int) or isinstance(event["workflow_sequence"], bool):
+            raise engine.PrototypeError("session event workflow_sequence must be an integer")
+        current_sequence = current_events[-1].get("workflow_sequence", len(current_events))
+        if not isinstance(current_sequence, int) or isinstance(current_sequence, bool) or event["workflow_sequence"] != current_sequence + 1:
+            raise engine.PrototypeError("session event workflow_sequence must append current+1")
+        candidate = dict(current)
+        candidate["events"] = [*current_events, event]
+        candidate_bytes = stable(candidate).encode("utf-8")
+        validation_name = _session_write_temp(parent, name, candidate_bytes)
+        temporary_names.append(validation_name)
+        validation_path = evidence_path.absolute().parent / validation_name
+        try:
+            session_evidence_status_v2(root.resolve(), validation_path)
+        except (SessionGateNotSatisfied, engine.PrototypeError) as error:
+            raise engine.PrototypeError(f"candidate session evidence is invalid: {error}") from error
+        if dry_run:
+            return {"changed": False, "event_id": event.get("id"), "workflow_sequence": event["workflow_sequence"]}
+
+        rollback_name = _session_write_temp(parent, f"{name}.rollback", original_bytes)
+        recovery_name = _session_write_temp(parent, f"{name}.recovery", original_bytes)
+        temporary_names.extend((rollback_name, recovery_name))
+        try:
+            os.replace(validation_name, name, src_dir_fd=parent, dst_dir_fd=parent)
+            replaced = True
+            os.fsync(parent)
+        except OSError as error:
+            if replaced:
+                try:
+                    os.replace(rollback_name, name, src_dir_fd=parent, dst_dir_fd=parent)
+                    os.fsync(parent)
+                except OSError as rollback_error:
+                    preserved_names.update((rollback_name, recovery_name))
+                    raise engine.PrototypeError(
+                        "CRITICAL: session evidence durability is indeterminate; "
+                        f"recovery artifacts retained: {rollback_name}, {recovery_name}; "
+                        f"replace_error={error}; rollback_error={rollback_error}"
+                    ) from rollback_error
+                replaced = False
+                raise engine.PrototypeError(f"session evidence atomic replace failed; original bytes restored: {error}") from error
+            raise engine.PrototypeError(f"session evidence atomic replace failed before replacement: {error}") from error
+        temporary_names.remove(validation_name)
+        return {"changed": True, "event_id": event["id"], "workflow_sequence": event["workflow_sequence"]}
+    finally:
+        for temporary_name in temporary_names:
+            if temporary_name in preserved_names:
+                continue
+            try:
+                os.unlink(temporary_name, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+        if lock_descriptor is not None:
+            try:
+                fcntl.flock(lock_descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_descriptor)
+        os.close(parent)
+
+
 def open_discussion_lock(root: Path, feature_id: str, topic_id: str) -> BinaryIO:
     directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     directories: list[int] = []
@@ -3129,6 +3361,11 @@ def main(argv: list[str] | None = None) -> int:
     check_discussion = commands.add_parser("check-discussion-views")
     check_discussion.add_argument("root", type=Path)
     check_discussion.add_argument("--output", type=Path)
+    append_session = commands.add_parser("append-session-event")
+    append_session.add_argument("root", type=Path)
+    append_session.add_argument("--session-evidence", required=True, type=Path)
+    append_session.add_argument("--event", "--event-file", dest="event_file", default="-")
+    append_session.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.command in {"prepare-receipt", "bind-receipt", "seal-receipt"}:
         operation = {"prepare-receipt": prepare_project_receipt, "bind-receipt": bind_project_receipt, "seal-receipt": seal_project_receipt}[args.command]
@@ -3158,6 +3395,24 @@ def main(argv: list[str] | None = None) -> int:
         else:
             sys.stdout.write(stable(result))
         return 1 if findings else 0
+    if args.command == "append-session-event":
+        try:
+            if args.event_file == "-":
+                event_bytes = sys.stdin.buffer.read()
+            else:
+                event_bytes = _read_session_event_file(Path(args.event_file))
+            event = _session_json_bytes(event_bytes, "session event")
+            result = append_session_event(
+                args.root.resolve(),
+                args.session_evidence,
+                event,
+                dry_run=args.dry_run,
+            )
+            sys.stdout.write(stable(result))
+            return 0
+        except (engine.PrototypeError, SessionGateNotSatisfied, OSError) as exc:
+            print(f"project-workflow: {exc}", file=sys.stderr)
+            return 2
     if args.session_evidence is not None:
         if args.command == "audit":
             print("project-workflow: audit does not accept session evidence", file=sys.stderr)
