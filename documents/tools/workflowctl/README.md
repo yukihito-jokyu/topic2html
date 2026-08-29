@@ -35,9 +35,11 @@ pairの再利用はphase-sensitiveで、`HEAD == checkpoint`のときだけ新�
 host ledgerでcheckpoint frozen basisを使うimplementationを扱う場合だけ、`head_blob_digests`/`current_blob_digests`をchanged pathsと完全一致するsha256 mapとして必須化し、実Git blob・ancestry・clean statusと照合する。通常・historical implementationへ遡及せず、HEAD advance後もcheckpoint検証はskipせず、pairは新規preflightへ再利用しない。
 clean statusで除外できるのは正規current receiptと検証済みlock/stagingだけであり、未知untracked、repo内raw、未参照・改変sealed receipt、任意`.ai`は拒否する。
 
-post-head workflow-only chainはfrozen attempt（`base < head < current == HEAD`）に限ってlinear/non-merge history、`base..head`とevent `changed_paths`の一致、各commitの実装path限定、post-head各commitおよびaggregateの厳格なworkflow allowlistを検証する。canonical/handoff/product/implementation/receipt/raw/ledger/discussionの交差、modify→revert、add-then-revertは拒否する。`head == current == HEAD`は通常のcurrent attempt、`head == current`かつHEADが後続に進んだものはhistorical attemptとして既存互換を維持し、post-head限定のcommit検査やfrozen blob map要件を適用しない。allowlistは現在観測済みの13 pathに限定し、frozen attempt以外の通常・historical implementationへblob map要件を遡及しない。raw verificationはcurrent revisionへ束縛し、通常conformanceは`base..current`全体をsubjectへ含める。
+post-head workflow-only chainはfrozen attempt（`base < head < current`）の記録済みcurrentからHEADまでに限ってlinear/non-merge history、`base..head`とevent `changed_paths`の一致、各commitの実装path限定、post-head各commitおよびaggregateの厳格なworkflow allowlistを検証する。検査を通った場合だけevent/receiptを書き換えずeffective current revisionをHEADとして導出する。canonical/handoff/product/implementation/receipt/raw/ledger/discussionの交差、modify→revert、add-then-revertは拒否する。`head == current == HEAD`は通常のcurrent attempt、`head == current`かつHEADが後続に進んだものはhistorical attemptとして既存互換を維持し、post-head限定のcommit検査やfrozen blob map要件を適用しない。allowlistは現在観測済みの13 pathに限定し、frozen attempt以外の通常・historical implementationへblob map要件を遡及しない。raw verificationはeffective current revisionへ新規retryとして束縛し、通常conformanceは`base..effective_current`全体をsubjectへ含める。旧verification/conformanceはstaleとしてcompletionへ使わない。
 
 実装changed pathsのうちGit treeから削除されたpathは、削除pathの意味論を未提供のためv2では拒否する。
+
+`--subject-id`付きgateは、全findingをstatus出力へ保持したまま、malformed/security/contractをglobal blocking、semantic stale/failed attemptを対象Task/Featureのdependency closureへ分離して判定する。無関係Taskのstale attemptは対象gateを止めず、依存Taskではclosureを通じて反映する。
 失敗・変更要求・判断待ち・superseded eventは履歴として保持し、retry後の最新successful chainだけをcurrent-session投影へ反映する。
 
 receiptは、review・承認結果とその時点の成果物を結び、後のAI誤操作や古い結果の再利用を検出する。`trusted/ledger.json`はtest fixtureであり、本番の信頼根拠ではない。本番ではhost/orchestratorからworkspace外event storeを注入する。hostの署名済みevent APIがない場合は誤操作検出までであり、project外からの改ざん不可を暗号学的に証明するものではない。

@@ -10,6 +10,7 @@ expected:
   - 実Gitのbase/head/current三段階をsession/host status・checkで通し、capture producerのverification bindingをvalidatorへ接続する。
   - ordinary/historical head==current、frozen base<head<current、allowlist外、modify→revert、rename/delete/type-changeを別matrixで検査する。
   - raw keyのabsolute/../NUL/noncanonical/duplicate、Git symlink/submodule/tree/missing、capture duplicate/outside/symlink/dirty mismatch、fresh current正例とstale checkpoint/product-head拒否をtable-drivenで検査する。
+  - effective currentの正例、product/protected/merge/revert/dirty拒否、旧raw/conformance stale、新retry completion、host/session共有、subject closure分離、malformed global、retry replay/identityを回帰する。
 forbidden:
   - stale pairを複数Taskへ再利用する。
   - checkpoint-conformance用のraw evidenceを追加で所有する。

@@ -159,6 +159,12 @@ class SessionGateNotSatisfied(ValueError):
     pass
 
 
+class SessionVerificationStale(SessionGateNotSatisfied):
+    """A structurally valid verification captured at the recorded revision."""
+
+    pass
+
+
 def documents_root(root: Path) -> Path:
     candidate = root / "documents"
     return candidate if candidate.is_dir() else root
@@ -424,6 +430,7 @@ def _validate_session_v2_implementation(
     if not all(isinstance(value, str) and value for value in revisions):
         raise SessionGateNotSatisfied("implementation revision evidence is incomplete")
     base, head, current = (str(value) for value in revisions)
+    effective_current = str(history.get("effective_current_revision", current)) if history is not None else current
     if expected_base is not None and base != expected_base:
         raise SessionGateNotSatisfied("frozen checkpoint attempt base revision does not match the planning checkpoint")
     if _run_git(root, "rev-parse", "--verify", f"{base}^{{commit}}") != base:
@@ -433,11 +440,11 @@ def _validate_session_v2_implementation(
     if _run_git(root, "rev-parse", "--verify", f"{current}^{{commit}}") != current:
         raise SessionGateNotSatisfied("implementation current revision is not a repository commit")
     repository_head = _run_git(root, "rev-parse", "HEAD")
-    # ``head_required`` means the attempt's *current* observation must be the
-    # repository HEAD.  A checkpoint-frozen attempt deliberately has
-    # ``base < head < current == HEAD`` after workflow-only commits, so the
-    # implementation head itself must not be required to equal HEAD.
-    if head_required and repository_head != current:
+    # ``head_required`` means the effective current observation must be the
+    # repository HEAD. A frozen event may have recorded an earlier current
+    # revision; the shared history validator derives the effective value only
+    # after checking a strict workflow-only extension.
+    if head_required and repository_head != effective_current:
         raise SessionGateNotSatisfied("latest implementation current revision is not the observed head")
     if not head_required:
         descendant = subprocess.run(
@@ -449,7 +456,7 @@ def _validate_session_v2_implementation(
         if descendant.returncode != 0:
             raise SessionGateNotSatisfied("historical implementation head is not an ancestor of current HEAD")
     current_descendant = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", head, current],
+        ["git", "merge-base", "--is-ancestor", head, effective_current],
         cwd=root,
         capture_output=True,
         check=False,
@@ -501,7 +508,7 @@ def _validate_session_v2_implementation(
             if not target.is_file():
                 raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
             observed_tree = subprocess.run(
-                ["git", "show", f"{repository_head}:{relative}"],
+                ["git", "show", f"{effective_current}:{relative}"],
                 cwd=root,
                 capture_output=True,
                 check=False,
@@ -587,6 +594,9 @@ def _validate_session_v2_raw(
         if digest(path) != entry["digest"]:
             raise SessionGateNotSatisfied("verification raw evidence digest mismatch")
         raw = engine.load_json(path)
+        recorded_revision = implementation.get("current_revision") if implementation is not None else None
+        revision_stale = False
+        binding_stale = False
         expected_raw_keys = {
             "argv", "comparison_excludes", "comparison_projection_sha256", "cwd", "duration_ms",
             "ended_at", "environment", "exit_code", "input_digests", "repository", "revision",
@@ -599,7 +609,12 @@ def _validate_session_v2_raw(
         if expected_binding is not None:
             binding = raw.get("binding")
             if not isinstance(binding, dict) or set(binding) != set(expected_binding) or binding != expected_binding:
-                raise SessionGateNotSatisfied("checkpoint raw evidence binding mismatch")
+                recorded_binding = {
+                    "implementation_event_id": str(implementation["id"]),
+                    "profile": "verification",
+                    "revision": str(recorded_revision),
+                } if implementation is not None and isinstance(recorded_revision, str) else None
+                binding_stale = expected_revision != recorded_revision and binding == recorded_binding
         elif "binding" in raw:
             binding = raw.get("binding")
             if not isinstance(binding, dict) or binding.get("profile") != "verification":
@@ -629,7 +644,7 @@ def _validate_session_v2_raw(
         raw_revision = raw.get("revision", environment.get("git_revision"))
         raw_argv = raw.get("argv")
         raw_exit = raw.get("exit_code")
-        if raw.get("cwd") != root.resolve().as_posix() or raw.get("repository") != root.resolve().as_posix() or raw.get("session_id") != session_id or raw.get("revision") != expected_revision:
+        if raw.get("cwd") != root.resolve().as_posix() or raw.get("repository") != root.resolve().as_posix() or raw.get("session_id") != session_id:
             raise SessionGateNotSatisfied("raw verification evidence top-level binding mismatch")
         if raw_session != raw.get("session_id") or raw_repository != raw.get("repository") or raw_cwd != raw.get("cwd") or raw_revision != raw.get("revision"):
             raise SessionGateNotSatisfied("raw verification duplicate bindings disagree")
@@ -640,13 +655,19 @@ def _validate_session_v2_raw(
         if raw_cwd not in {root.resolve().as_posix(), "."} and environment.get("root_relative_cwd") != ".":
             raise SessionGateNotSatisfied("raw verification evidence cwd mismatch")
         if raw_revision != expected_revision:
-            raise SessionGateNotSatisfied("raw verification evidence revision mismatch")
+            revision_stale = expected_revision != recorded_revision and raw_revision == recorded_revision
+            if not revision_stale:
+                raise SessionGateNotSatisfied("raw verification evidence revision mismatch")
         if environment.get("git_dirty") is True or environment.get("git_untracked") is True:
             raise SessionGateNotSatisfied("raw verification evidence was captured from a changed repository")
         if not isinstance(environment.get("git_dirty"), bool) or not isinstance(environment.get("git_untracked"), bool):
             raise SessionGateNotSatisfied("raw verification evidence Git status flags are malformed")
         try:
-            normalized_inputs = engine.validate_raw_input_digests(root, raw, expected_revision)
+            normalized_inputs = engine.validate_raw_input_digests(
+                root,
+                raw,
+                raw_revision if revision_stale else expected_revision,
+            )
         except engine.PrototypeError as error:
             raise SessionGateNotSatisfied(str(error)) from error
         if not SHA256.fullmatch(str(raw.get("stdout_sha256"))) or not SHA256.fullmatch(str(raw.get("stderr_sha256"))) or not SHA256.fullmatch(str(raw.get("comparison_projection_sha256"))) or not SHA256.fullmatch(str(environment.get("git_status_sha256"))):
@@ -684,6 +705,10 @@ def _validate_session_v2_raw(
             raise SessionGateNotSatisfied("passing verification requires exit_code 0")
         if event.get("outcome") == "failed" and raw_exit == 0:
             raise SessionGateNotSatisfied("failed verification requires a nonzero exit_code")
+        if binding_stale or revision_stale:
+            if not (binding_stale and revision_stale):
+                raise SessionGateNotSatisfied("raw verification evidence binding mismatch")
+            raise SessionVerificationStale("raw verification evidence is bound to the recorded revision")
 
 
 def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, object]:
@@ -774,6 +799,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
         for task in feature["tasks"]
     }
     implementation_histories: dict[str, dict[str, object]] = {}
+    semantic_findings: list[dict[str, str]] = []
     for event in events:
         if event["type"] in SESSION_EVIDENCE_V2_ATTESTATION_TYPES and _session_v2_subject(event) not in known_tasks:
             raise SessionGateNotSatisfied("checkpoint attestation references a Task absent from the repository")
@@ -940,6 +966,13 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             if checkpoint_ancestor.returncode != 0:
                 raise SessionGateNotSatisfied("implementation head is not descended from the planning checkpoint")
         elif event["type"] == "verification":
+            # A superseded verification is historical evidence only.  Its raw
+            # capture may legitimately be stale after a retry; validating it
+            # here would incorrectly block an otherwise valid current retry
+            # (and would make the stale finding global instead of subject
+            # scoped).
+            if latest.get(("verification", _session_v2_subject(event))) is not event:
+                continue
             implementation = by_id.get(event.get("implementation_event_id"))
             if implementation is None:
                 raise SessionGateNotSatisfied("verification implementation reference is missing")
@@ -954,7 +987,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
                     )
             except engine.PrototypeError as error:
                 raise SessionGateNotSatisfied(str(error)) from error
-            expected_revision = str(history["current_revision"])
+            expected_revision = str(history.get("effective_current_revision", history["current_revision"]))
             expected_binding = None
             if history["head_revision"] != history["current_revision"]:
                 expected_binding = {
@@ -962,14 +995,23 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
                     "profile": "verification",
                     "revision": expected_revision,
                 }
-            _validate_session_v2_raw(
-                root,
-                session_id,
-                implementation,
-                event,
-                expected_revision=expected_revision,
-                expected_binding=expected_binding,
-            )
+            try:
+                _validate_session_v2_raw(
+                    root,
+                    session_id,
+                    implementation,
+                    event,
+                    expected_revision=expected_revision,
+                    expected_binding=expected_binding,
+                )
+            except SessionVerificationStale:
+                subject = _session_v2_subject(event)
+                current_success[event["id"]] = False
+                semantic_findings.append({
+                    "code": "WF-PROJECT-VERIFICATION-STALE",
+                    "message": subject,
+                    "severity": "blocking",
+                })
         elif event["type"] == "checkpoint-verification":
             observed_revision = event.get("observed_revision")
             if observed_revision != checkpoint:
@@ -1236,12 +1278,12 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             "durability": "current_session_only",
             "kind": "session_evidence",
         },
-        "finding_count": 1,
+        "finding_count": 1 + len(semantic_findings),
         "findings": [{
             "code": "WF-PROJECT-SESSION-EVIDENCE-NON-DURABLE",
             "message": "session evidence cannot authorize durable host start/completion gates",
             "severity": "informational",
-        }],
+        }, *semantic_findings],
         "repository": repository,
         "schema_version": 2,
         "dependency_attested_tasks_in_current_session": sorted(dependency_attested_tasks),
@@ -2242,7 +2284,13 @@ def referenced_receipt(root: Path, ledger: dict[str, dict[str, object]], event: 
     return path.relative_to(root).as_posix()
 
 
-def project_scope(root: Path, ledger: dict[str, dict[str, object]], event: dict[str, object]) -> set[str]:
+def project_scope(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    event: dict[str, object],
+    *,
+    use_effective_current: bool = True,
+) -> set[str]:
     feature_id = event_feature(event)
     event_type = str(event["type"])
     documents = documents_root(root)
@@ -2330,6 +2378,27 @@ def project_scope(root: Path, ledger: dict[str, dict[str, object]], event: dict[
     if not isinstance(base, str) or not isinstance(current, str):
         raise engine.PrototypeError("implementation revisions are required for receipt scope")
     if engine._is_git_repository(root):
+        # An ordinary attempt (head == current) and the historical side of a
+        # frozen attempt only need the recorded revision to calculate their
+        # receipt subject.  Full history validation is performed by the gate
+        # validator; repeating it for every receipt made host status
+        # needlessly expensive.  Only a frozen current scope must derive the
+        # effective HEAD from the strict history validator.
+        if use_effective_current and implementation.get("head_revision") != current:
+            try:
+                # Receipt preparation itself creates/updates receipt artifacts;
+                # the host gate owns clean-worktree validation with its exact
+                # status allowlist.  Keep this scope calculation read-only and
+                # bypass only that duplicated status check.
+                history = engine.validate_implementation_history(
+                    root,
+                    implementation,
+                    check_clean=False,
+                    require_current_head=True,
+                )
+                current = str(history.get("effective_current_revision", current))
+            except engine.PrototypeError as error:
+                raise engine.PrototypeError(f"implementation history is invalid for receipt scope: {error}") from error
         scope.update(
             path
             for _status, paths in engine._git_changed_paths(root, base, current)
@@ -2448,6 +2517,7 @@ def current_receipt_state(
     event_type: str,
     subject_id: str,
 ) -> tuple[str, str | None, dict[str, object] | None]:
+    event: dict[str, object] | None = None
     try:
         event = engine.current_event(ledger, event_type, subject_id)
         if event is None:
@@ -2463,7 +2533,11 @@ def current_receipt_state(
         if receipt["subject"]["paths"] != expected_paths or receipt["subject"]["digest"] != engine.subject_digest(root, expected_paths):
             return "stale", identity, event
         return ("current" if outcome in {"pass", "approved", "not_required"} else str(outcome)), identity, event
-    except (engine.PrototypeError, SessionGateNotSatisfied, KeyError, TypeError):
+    except engine.ReceiptSemanticStale:
+        return "stale", None, event
+    except (engine.PrototypeError, SessionGateNotSatisfied):
+        return "unknown", None, event
+    except (KeyError, TypeError):
         return "unknown", None, None
 
 
@@ -2521,6 +2595,47 @@ def _host_receipt_stage(
         raise SessionGateNotSatisfied("staging receipt subject binding is stale")
 
 
+def _validate_sealed_receipt_subject_history(
+    root: Path,
+    ledger: dict[str, dict[str, object]],
+    event: dict[str, object],
+    receipt: dict[str, object],
+) -> None:
+    """Keep superseded sealed receipt subjects bound to their own attempt.
+
+    Current receipts are checked against the effective worktree elsewhere.  A
+    superseded receipt must still be authenticated against the immutable
+    implementation revision that produced it; otherwise a changed subject
+    digest could be hidden by a later retry.
+    """
+    # The legacy project adapter also supports standalone (non-Git) fixtures
+    # whose revisions are logical labels (for example ``head-001``).  There is
+    # no immutable Git tree against which to bind those historical subjects;
+    # applying the Git-only check here would retroactively invalidate the
+    # established ordinary receipt lifecycle.
+    if not engine._is_git_repository(root):
+        return
+    implementation_id = event.get("implementation_event_id")
+    implementation = ledger.get(str(implementation_id)) if implementation_id is not None else None
+    if not isinstance(implementation, dict) or implementation.get("type") != "implementation":
+        return
+    recorded_revision = implementation.get("current_revision")
+    if not isinstance(recorded_revision, str) or not recorded_revision:
+        return
+    paths = receipt.get("subject", {}).get("paths") if isinstance(receipt.get("subject"), dict) else None
+    if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+        raise SessionGateNotSatisfied("sealed receipt subject binding is malformed")
+    expected_paths = sorted(project_scope(root, ledger, event, use_effective_current=False))
+    if paths != expected_paths:
+        raise SessionGateNotSatisfied("sealed receipt subject paths are not bound to their attempt")
+    try:
+        expected_digest = engine.subject_digest_at_revision(root, expected_paths, recorded_revision)
+    except engine.PrototypeError as error:
+        raise SessionGateNotSatisfied("sealed receipt subject history is unavailable") from error
+    if receipt.get("subject", {}).get("digest") != expected_digest:
+        raise SessionGateNotSatisfied("sealed receipt subject digest is not bound to its attempt")
+
+
 def host_receipt_paths(root: Path, ledger: dict[str, dict[str, object]]) -> set[str]:
     """Validate and return exact current receipt/lock paths allowed as dirty."""
     allowed: set[str] = set()
@@ -2531,23 +2646,56 @@ def host_receipt_paths(root: Path, ledger: dict[str, dict[str, object]]) -> set[
     for event in known_events:
         final = receipt_path(root, event)
         expected_finals.add(final)
+        current = engine.current_event(ledger, str(event["type"]), str(event["subject_id"]))
         if final.exists():
             _host_receipt_file(final, label=f"sealed receipt {final}")
             receipt = engine.load_json(final)
-            engine._validate_receipt_shape(root, receipt, ledger, str(event["type"]))
+            # Lifecycle validation preserves append-only historical receipts.
+            # Currentness against an effective HEAD is evaluated separately by
+            # current_receipt_state; otherwise an old but authentic receipt
+            # would become a global malformed artifact after a workflow-only
+            # extension.
+            engine._validate_receipt_shape(
+                root,
+                receipt,
+                ledger,
+                str(event["type"]),
+                # Historical receipts remain bound to their recorded attempt,
+                # while the latest retry must be checked against the effective
+                # current HEAD.  Applying the historical mode to every event
+                # incorrectly rejects a freshly captured post-head retry.
+                enforce_effective_current=current is event,
+            )
             if receipt.get("event_id") != event.get("id"):
                 raise SessionGateNotSatisfied("sealed receipt event binding is invalid")
-        current = engine.current_event(ledger, str(event["type"]), str(event["subject_id"]))
+            # Only superseded receipts need their historical subject checked.
+            # The current retry is intentionally bound to effective HEAD, so
+            # comparing it with the implementation's recorded revision would
+            # reject a valid post-head verification/conformance receipt.
+            if current is not event:
+                _validate_sealed_receipt_subject_history(root, ledger, event, receipt)
         if current is event:
             staging = receipt_path(root, event, staging=True)
             if final.exists() and staging.exists():
                 raise SessionGateNotSatisfied("sealed receipt may not retain a staging JSON")
             if final.exists():
                 expected_paths = sorted(project_scope(root, ledger, event))
-                if (
-                    receipt.get("subject", {}).get("paths") != expected_paths
-                    or receipt.get("subject", {}).get("digest") != engine.subject_digest(root, expected_paths)
-                ):
+                recorded_paths = sorted(project_scope(root, ledger, event, use_effective_current=False))
+                subject = receipt.get("subject", {})
+                effective_current = (
+                    subject.get("paths") == expected_paths
+                    and subject.get("digest") == engine.subject_digest(root, expected_paths)
+                )
+                implementation = ledger.get(str(event.get("implementation_event_id")))
+                recorded_revision = implementation.get("current_revision") if implementation is not None else None
+                recorded_stale = (
+                    engine._is_git_repository(root)
+                    and
+                    subject.get("paths") == recorded_paths
+                    and isinstance(recorded_revision, str)
+                    and subject.get("digest") == engine.subject_digest_at_revision(root, recorded_paths, recorded_revision)
+                )
+                if not effective_current and not recorded_stale:
                     raise SessionGateNotSatisfied("sealed current receipt subject binding is stale")
             if staging.exists():
                 current_staging.add(staging)
@@ -2629,7 +2777,7 @@ def validate_host_frozen_attempt(
         if _run_git(root, "rev-parse", "--verify", f"{revision}^{{commit}}") != revision:
             raise SessionGateNotSatisfied("host frozen attempt revision is not a repository commit")
     try:
-        engine.validate_implementation_history(
+        history = engine.validate_implementation_history(
             root,
             implementation_event,
             allowed_status_paths=host_receipt_paths(root, ledger),
@@ -2638,7 +2786,8 @@ def validate_host_frozen_attempt(
     except engine.PrototypeError as error:
         raise SessionGateNotSatisfied(str(error)) from error
     repository_head = _run_git(root, "rev-parse", "HEAD")
-    if current != repository_head:
+    effective_current = str(history.get("effective_current_revision", current))
+    if effective_current != repository_head:
         raise SessionGateNotSatisfied("host frozen attempt is not at the current repository HEAD")
     if subprocess.run(["git", "merge-base", "--is-ancestor", checkpoint_revision, head], cwd=root, capture_output=True, check=False).returncode != 0:
         raise SessionGateNotSatisfied("host frozen attempt head is not descended from the planning checkpoint")
@@ -2661,7 +2810,11 @@ def validate_host_frozen_attempt(
         if head_bytes.returncode != 0:
             raise SessionGateNotSatisfied("host frozen attempt changed path blob is unavailable")
         expected_digest = "sha256:" + hashlib.sha256(head_bytes.stdout).hexdigest()
-        if head_digests.get(relative) != expected_digest or current_digests.get(relative) != expected_digest:
+        current_bytes = subprocess.run(["git", "show", f"{effective_current}:{relative}"], cwd=root, capture_output=True, check=False)
+        if current_bytes.returncode != 0:
+            raise SessionGateNotSatisfied("host frozen attempt changed path blob is unavailable")
+        current_digest = "sha256:" + hashlib.sha256(current_bytes.stdout).hexdigest()
+        if head_digests.get(relative) != expected_digest or current_digests.get(relative) != current_digest or expected_digest != current_digest:
             raise SessionGateNotSatisfied("host frozen attempt blob digest mismatch")
     preflight_order = preflight_event.get("workflow_sequence")
     implementation_order = implementation_event.get("workflow_sequence")
@@ -2952,16 +3105,37 @@ def subject_dependency_closure(root: Path, subject_id: str) -> set[str]:
 def finding_is_related_to_subject(root: Path, finding: dict[str, object], subject_id: str) -> bool:
     """Scope only a known, structurally parsed finding to the selected closure."""
     closure = subject_dependency_closure(root, subject_id)
-    if finding.get("code") != EXTERNAL_DEPENDENCY_FINDING_CODE:
+    code = finding.get("code")
+    if code == EXTERNAL_DEPENDENCY_FINDING_CODE:
+        message = finding.get("message")
+        if not isinstance(message, str):
+            return True
+        match = EXTERNAL_DEPENDENCY_FINDING_MESSAGE.fullmatch(message)
+        if match is None:
+            return True
+        task_id = match.group("task")
+        feature_id = match.group("feature")
+        return task_id in closure or feature_id in closure
+    # Semantic attempt/checkpoint state is scoped by the subject's dependency
+    # closure. Structural/schema/security findings remain global and therefore
+    # fail closed for every subject.
+    if code not in {
+        "WF-PROJECT-IMPLEMENTATION-HISTORY-BLOCKED",
+        "WF-PROJECT-CHECKPOINT-BLOCKED",
+        "WF-PROJECT-CHECKPOINT-RECEIPT-STALE",
+        "WF-PROJECT-VERIFICATION-STALE",
+        "WF-PROJECT-CONFORMANCE-STALE",
+    }:
         return True
     message = finding.get("message")
     if not isinstance(message, str):
         return True
-    match = EXTERNAL_DEPENDENCY_FINDING_MESSAGE.fullmatch(message)
-    if match is None:
+    task_match = re.search(r"TASK-\d{3}-\d{2}", message)
+    feature_match = re.search(r"FEAT-\d{3}", message)
+    if task_match is None and feature_match is None:
         return True
-    task_id = match.group("task")
-    feature_id = match.group("feature")
+    task_id = task_match.group(0) if task_match else ""
+    feature_id = feature_match.group(0) if feature_match else ""
     return task_id in closure or feature_id in closure
 
 
@@ -3192,6 +3366,24 @@ def status(root: Path, ledger_path: Path | None = None) -> dict[str, object]:
             for task in feature_inventory_item["tasks"]:
                 task_id = str(task["id"])
                 task_attempts[task_id] = derive_task_attempt(root, ledger, task_id, feature_approvals[feature_id], planning_identities)
+                if task_attempts[task_id].get("implementation") == "unknown":
+                    findings.append({
+                        "code": "WF-PROJECT-IMPLEMENTATION-HISTORY-BLOCKED",
+                        "message": task_id,
+                        "severity": "blocking",
+                    })
+                if task_attempts[task_id].get("verification") == "stale":
+                    findings.append({
+                        "code": "WF-PROJECT-VERIFICATION-STALE",
+                        "message": task_id,
+                        "severity": "blocking",
+                    })
+                if task_attempts[task_id].get("conformance") == "stale":
+                    findings.append({
+                        "code": "WF-PROJECT-CONFORMANCE-STALE",
+                        "message": task_id,
+                        "severity": "blocking",
+                    })
                 frozen_dependencies = set(task_attempts[task_id].get("frozen_dependencies", []))
                 if frozen_dependencies & frozen_pair_consumers:
                     task_attempts[task_id]["frozen_dependencies"] = []

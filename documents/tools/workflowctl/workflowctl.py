@@ -20,6 +20,12 @@ class PrototypeError(Exception):
     pass
 
 
+class ReceiptSemanticStale(PrototypeError):
+    """A valid receipt/raw capture that predates the effective current HEAD."""
+
+    pass
+
+
 VALID_OUTCOMES = {
     "technical-discovery": {"pass", "failed", "decision_required", "not_required", "superseded"},
     "feature-assurance-provenance": {"pass", "changes_requested", "decision_required", "superseded"},
@@ -414,8 +420,24 @@ def validate_implementation_history(
     if repository_head.returncode != 0:
         raise PrototypeError("cannot observe repository HEAD")
     observed_head = repository_head.stdout.strip()
+    # A checkpoint-frozen implementation may have recorded a valid current
+    # observation before the orchestrator appended workflow-only commits.  In
+    # that one shape (base < head < current), derive an effective current from
+    # the observed HEAD after revalidating the whole post-head extension.  The
+    # event remains immutable: callers must use the returned effective value
+    # for raw verification/conformance bindings.
+    effective_current = current
     if require_current_head and observed_head != current:
-        raise PrototypeError("implementation current revision is not repository HEAD")
+        if head == current:
+            raise PrototypeError("implementation current revision is not repository HEAD")
+        if subprocess.run(
+            ["git", "merge-base", "--is-ancestor", current, observed_head],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode != 0:
+            raise PrototypeError("implementation recorded current revision is not an ancestor of repository HEAD")
+        effective_current = observed_head
     if not require_current_head and subprocess.run(
         ["git", "merge-base", "--is-ancestor", current, observed_head],
         cwd=root, capture_output=True, check=False,
@@ -461,7 +483,7 @@ def validate_implementation_history(
     # their established compatibility, including prior merge/empty/delete
     # history in the implementation range.
     if head != current:
-        commits = _git_commit_paths(root, base, current)
+        commits = _git_commit_paths(root, base, effective_current)
         head_index = next((index for index, item in enumerate(commits) if item[0] == head), None)
         if head_index is None:
             raise PrototypeError("implementation head is not in the linear commit history")
@@ -494,7 +516,7 @@ def validate_implementation_history(
                 if current_oid in path_history[path]:
                     raise PrototypeError("post-head workflow history contains a modify-then-revert path")
                 path_history[path].append(current_oid)
-        workflow_aggregate = _git_changed_paths(root, head, current)
+        workflow_aggregate = _git_changed_paths(root, head, effective_current)
         workflow_aggregate_paths = [path for _status, paths in workflow_aggregate for path in paths]
         if set(workflow_paths) != set(workflow_aggregate_paths):
             raise PrototypeError("post-head commit history does not match aggregate workflow diff")
@@ -517,13 +539,14 @@ def validate_implementation_history(
             if target.is_symlink() or not target.is_file():
                 raise PrototypeError(f"implementation changed path is not a regular file: {relative}")
             head_digest = _git_blob_digest(root, head, relative)
-            current_digest = _git_blob_digest(root, current, relative)
+            current_digest = _git_blob_digest(root, effective_current, relative)
             if head_digests.get(relative) != head_digest or current_digests.get(relative) != current_digest or head_digest != current_digest:
                 raise PrototypeError(f"implementation blob changed after head observation: {relative}")
     return {
         "base_revision": base,
         "head_revision": head,
         "current_revision": current,
+        "effective_current_revision": effective_current,
         "implementation_paths": sorted(changed_paths),
         "workflow_paths": sorted(set(workflow_aggregate_paths)),
         "aggregate_paths": sorted(set(changed_paths) | set(workflow_aggregate_paths)),
@@ -541,6 +564,27 @@ def subject_digest(root: Path, paths: list[str]) -> str:
         digest.update(relative.encode())
         digest.update(b"\0")
         digest.update(target.read_bytes())
+        digest.update(b"\0")
+    return "sha256:" + digest.hexdigest()
+
+
+def subject_digest_at_revision(root: Path, paths: list[str], revision: str) -> str:
+    """Hash a mixed receipt subject at one Git revision.
+
+    Repository-tracked paths use immutable revision bytes. Receipt artifacts
+    that are intentionally outside Git use their current append-only bytes.
+    """
+    if not paths or len(paths) != len(set(paths)):
+        raise PrototypeError("receipt subject paths must be non-empty and unique")
+    _git_revision(root, revision)
+    digest = hashlib.sha256()
+    for relative in sorted(paths):
+        canonical = canonical_root_relative_path(relative)
+        oid = _git_blob_oid(root, revision, _git_lookup_path(root, canonical))
+        data = git_blob_bytes(root, revision, canonical) if oid is not None else safe_path(root, canonical).read_bytes()
+        digest.update(canonical.encode())
+        digest.update(b"\0")
+        digest.update(data)
         digest.update(b"\0")
     return "sha256:" + digest.hexdigest()
 
@@ -666,7 +710,14 @@ def upstream_event_digests(event: dict[str, Any], ledger: dict[str, dict[str, An
     return dict(sorted(result.items()))
 
 
-def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[str, dict[str, Any]], expected_kind: str | None = None) -> tuple[str, str]:
+def _validate_receipt_shape(
+    root: Path,
+    receipt: dict[str, Any],
+    ledger: dict[str, dict[str, Any]],
+    expected_kind: str | None = None,
+    *,
+    enforce_effective_current: bool = True,
+) -> tuple[str, str]:
     if receipt.get("schema_version") != 3:
         raise PrototypeError("receipt schema_version must be 3")
     kind = receipt.get("kind")
@@ -702,14 +753,12 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
         implementation = ledger.get(event.get("implementation_event_id"))
         if implementation is None or implementation.get("type") != "implementation":
             raise PrototypeError("conformance has no implementation event")
-        observed_head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False,
-        ).stdout.strip()
+        current_for_subject = enforce_effective_current and current_event(ledger, kind, str(event.get("subject_id"))) is event
         history = validate_implementation_history(
             root,
             implementation,
             check_clean=False,
-            require_current_head=implementation.get("current_revision") == observed_head,
+            require_current_head=current_for_subject,
         )
     if kind in {"verification", "checkpoint-verification"}:
         evidence_entries = receipt.get("evidence")
@@ -720,17 +769,15 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
         if kind == "verification" and (implementation is None or implementation.get("type") != "implementation"):
             raise PrototypeError("verification evidence has no implementation event")
         if kind == "verification" and implementation is not None and _is_git_repository(root):
-            observed_head = subprocess.run(
-                ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False,
-            ).stdout.strip()
+            current_for_subject = enforce_effective_current and current_event(ledger, kind, str(event.get("subject_id"))) is event
             history = validate_implementation_history(
                 root,
                 implementation,
                 check_clean=False,
-                require_current_head=implementation.get("current_revision") == observed_head,
+                require_current_head=current_for_subject,
             )
         expected_revision = (
-            history["current_revision"] if history is not None
+            history.get("effective_current_revision", history["current_revision"]) if history is not None
             else implementation.get("head_revision") if implementation is not None
             else event.get("observed_revision")
         )
@@ -764,12 +811,15 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
             if raw.get("schema_version") != 1 or not isinstance(raw.get("argv"), list) or not raw["argv"] or not isinstance(raw.get("exit_code"), int) or not isinstance(environment, dict):
                 raise PrototypeError(f"{kind} raw evidence schema is malformed")
             if environment.get("git_revision") != expected_revision:
+                recorded_revision = implementation.get("current_revision") if implementation is not None else None
+                if expected_revision != recorded_revision and environment.get("git_revision") == recorded_revision:
+                    raise ReceiptSemanticStale(f"{kind} evidence is bound to the recorded revision")
                 raise PrototypeError(f"{kind} evidence revision does not match expected revision")
             try:
                 validate_raw_input_digests(root, raw, expected_revision)
             except PrototypeError as error:
                 raise PrototypeError(f"{kind} raw input digest binding is invalid: {error}") from error
-            if history is not None and history["head_revision"] != history["current_revision"]:
+            if history is not None and history["head_revision"] != expected_revision:
                 binding = raw.get("binding")
                 expected_binding = {
                     "implementation_event_id": str(implementation["id"]),
@@ -777,6 +827,14 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
                     "revision": str(expected_revision),
                 }
                 if binding != expected_binding:
+                    recorded_revision = implementation.get("current_revision") if implementation is not None else None
+                    recorded_binding = {
+                        "implementation_event_id": str(implementation["id"]),
+                        "profile": "verification",
+                        "revision": str(recorded_revision),
+                    } if implementation is not None and isinstance(recorded_revision, str) else None
+                    if expected_revision != recorded_revision and binding == recorded_binding:
+                        raise ReceiptSemanticStale("verification evidence is bound to the recorded revision")
                     raise PrototypeError("verification evidence must be freshly bound to current revision")
             relative_cwd = environment.get("root_relative_cwd")
             if not isinstance(relative_cwd, str):
@@ -891,6 +949,13 @@ def scope_for_event(root: Path, ledger: dict[str, dict[str, Any]], event: dict[s
     revision_base = implementation.get("base_revision")
     revision_current = implementation.get("current_revision")
     if isinstance(revision_base, str) and isinstance(revision_current, str) and _is_git_repository(root):
+        history = validate_implementation_history(
+            root,
+            implementation,
+            check_clean=False,
+            require_current_head=current_event(ledger, event_type, subject_id) is event,
+        )
+        revision_current = str(history.get("effective_current_revision", revision_current))
         implementation_paths = {
             path for _status, paths in _git_changed_paths(root, revision_base, revision_current) for path in paths
         }

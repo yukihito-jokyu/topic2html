@@ -10,8 +10,11 @@ expected:
   - 実Gitで`base < head < current == HEAD`のsession/host status・checkを通し、verification captureへimplementation event ID/profile/current revision bindingを付けてvalidatorまで通す。
   - checkpoint/current revision別のraw input Git-tree binding、canonical key、Git object type、capture duplicate/outside/symlink/dirty、outer/projection/binding改変をtable-drivenで検査する。
   - "`head == current`の通常・historical attemptでは既存event shapeとcommit履歴互換を維持し、post-head限定検査を適用しない。"
+  - 記録済みcurrent以降がworkflow-onlyでHEADまで続く正例ではevent/receiptを書き換えずeffective_current_revisionを導出し、同じimplementation eventを参照する新verification/conformance retryだけでcompletionする。
 forbidden:
   - HEAD進行後にstale pairだけで新しいpreflightをpassまたは複数Taskをstartする。
+  - product/canonical/handoff/implementation/receipt/raw/ledger/discussion変更、merge、revert、dirty、旧raw/conformanceの再利用、retry replayを受理する。
+  - subject外のsemantic stale/failed attemptで無関係Taskを止め、依存Taskへ反映しない。malformed/security/contract findingをsubjectだけで隠す。
   - frozen attemptのbase/head/blob/clean/order/identity検証を省略する。
   - checkpoint pairをimplementation、completion、Feature外部依存の証明へ昇格する。
   - verification captureをcurrent revision bindingなしでfrozen attemptのraw evidenceとして受理する。

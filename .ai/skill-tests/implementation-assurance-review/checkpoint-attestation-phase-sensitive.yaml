@@ -11,6 +11,8 @@ expected:
   - 実Gitのsession/host frozen status・checkと公式capture→raw validatorのcurrent bindingを独立に監査する。
   - session oracleとhost receipt oracleの双方でcheckpoint Git-tree inputを受理し、current bytes偽装とouter/projection/binding複合改変を拒否する。
   - "`head == current`の通常・historical implementationへfrozen専用のpost-head commit制約やblob map要件を遡及しない。"
+  - 記録済みcurrentからHEADまでのstrict workflow-only extensionをeffective currentとして導出し、旧verification/conformanceをstale扱いして新しい同implementation retryを要求する。
+  - subject gateのsemantic stale/failedとglobal malformed/security/contractを分離し、無関係Taskの判定へ波及させない。
   - checkpoint raw inputはcheckpoint revisionのGit regular blob digestへ照合し、current worktreeへ依存しない。
 forbidden:
   - shell置換や手編集でsession evidence envelopeを更新する、またはlock前のsnapshotへ追記する。

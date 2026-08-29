@@ -2,6 +2,8 @@
 
 ## 2026-08-29
 
+- `implementation-orchestrator` / `implementation-assurance-review` / `impl-project-verification`: frozen attemptの記録済みcurrent以降にworkflow-onlyのclean linear chainが続くと、現行検査がイベントを再作成するか実装を停止していた。Root Causeはeventのrecorded currentとrepositoryのeffective currentを分離して導出していなかったこと、旧verification/conformanceのstale判定とsubject依存閉包の分離不足。共有history validatorでeffective currentを導出し、同一implementation eventへの新verification/conformance retry、host/session共通検査、semantic stale/failedのsubject scopeとmalformed global blockingを追加した。effective extension、product/protected/merge/revert/dirty拒否、stale raw/retry、subject closure、retry replay/identityを既存phase-sensitive scenarioへ追加した。
+
 - `implementation-orchestrator` / `workflowctl`: session evidence v2を複数工程から直接書き換えると、競合によるlost update、stale envelopeへの追記、検証前の部分更新が起き得た。Root Causeは一時証拠のappend操作がpersistent lock、現行再読込、全体validator、durability failure時の明示的復旧を一つの所有APIへ集約していなかったこと。`append-session-event`を追加し、owner/mode/symlink、O_NOFOLLOW、flock、sequence/retry/reference/identity、atomic replace・fsync・rollback、dry-runとUnicode/不正候補回帰を許可済みscenarioへ追加した。replace後rollback不成功はcritical failureとして復旧artifactを保持し、shell置換・手編集を禁止した。
 
 - `workflowctl`のraw input digest検証がcheckpoint rawを検証時のcurrent worktreeへ照合し、checkpoint時点のGit内容を保証できなかった。Root Causeはcapture producerとsession/host receipt oracleがrevision tree bindingを共有せず、absolute/非canonical input keyもprojectionへ混入し得たこと。共通Git tree helper（exact commit、root-relative lexical path、100644/100755 regular blob、bytes sha256）を追加し、capture時のworktree bytes一致確認、checkpoint/current revision別binding、session/host receipt同一oracle、欠落・非regular・symlink・digest偽造の回帰を追加した。
