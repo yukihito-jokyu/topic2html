@@ -35,6 +35,8 @@ def main() -> int:
     parser.add_argument("--checkpoint-revision")
     parser.add_argument("--canonical-digest")
     parser.add_argument("--handoff-digest")
+    parser.add_argument("--implementation-event-id")
+    parser.add_argument("--revision")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -85,6 +87,22 @@ def main() -> int:
             print("checkpoint binding revision does not match current repository HEAD", file=sys.stderr)
             return 2
         binding = {"canonical_digest": args.canonical_digest, "checkpoint_revision": args.checkpoint_revision, "feature_id": args.feature_id, "handoff_digest": args.handoff_digest, "profile": args.profile, "subject_id": args.subject_id}
+    elif args.implementation_event_id is not None or args.revision is not None:
+        if (
+            not isinstance(args.implementation_event_id, str)
+            or not args.implementation_event_id.strip()
+            or not isinstance(args.revision, str)
+            or not args.revision.strip()
+        ):
+            parser.error("verification binding requires implementation-event-id and revision")
+        if args.revision != observed_revision:
+            print("verification binding revision does not match current repository HEAD", file=sys.stderr)
+            return 2
+        binding = {
+            "implementation_event_id": args.implementation_event_id,
+            "profile": "verification",
+            "revision": args.revision,
+        }
     evidence = {
         "argv": command,
         "cwd": root.as_posix(),

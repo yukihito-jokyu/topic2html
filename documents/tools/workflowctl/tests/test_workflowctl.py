@@ -734,6 +734,80 @@ class WorkflowPrototypeTest(unittest.TestCase):
             0,
         )
 
+    def test_production_frozen_attempt_status_and_completion_cli_use_post_head_current(self) -> None:
+        temporary, root, ledger_path, head, _checkpoint, _changed_paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger = workflowctl.load_json(ledger_path)
+        implementation = next(event for event in ledger["events"] if event["id"] == "EV-IMPLEMENT-B")
+        verification = next(event for event in ledger["events"] if event["id"] == "EV-VERIFY-B")
+        conformance = next(event for event in ledger["events"] if event["id"] == "EV-CONFORMANCE-B")
+
+        workflow_path = root / "documents/tools/workflowctl/README.md"
+        workflow_path.parent.mkdir(parents=True, exist_ok=True)
+        workflow_path.write_text("workflow-only post-head change\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(workflow_path.relative_to(root))], cwd=root, check=True)
+        subprocess.run(
+            ["git", "commit", "--only", "-qm", "workflow-only post-head change", "--", str(workflow_path.relative_to(root))],
+            cwd=root,
+            check=True,
+        )
+        current = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+        implementation["current_revision"] = current
+
+        raw_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(raw_directory.cleanup)
+        raw_path = Path(raw_directory.name) / "verification.json"
+        capture = subprocess.run(
+            [
+                sys.executable,
+                str(PROTOTYPE_ROOT / "capture_command.py"),
+                "--root", str(root),
+                "--output", str(raw_path),
+                "--profile", "verification",
+                "--implementation-event-id", implementation["id"],
+                "--revision", current,
+                "--", sys.executable, "-c", "pass",
+            ],
+            cwd=PROTOTYPE_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "CODEX_SESSION_ID": "SESSION-001"},
+        )
+        self.assertEqual(capture.returncode, 0, capture.stderr)
+        raw = workflowctl.load_json(raw_path)
+        verification["evidence"] = [{"digest": project_adapter.digest(raw_path), "path": raw_path.resolve().as_posix()}]
+        verification["tool_version"] = raw["environment"]["tool_version"]
+        for event in (verification, conformance):
+            final = project_adapter.receipt_path(root, event)
+            staging = project_adapter.receipt_path(root, event, staging=True)
+            lock = final.with_suffix(final.suffix + ".lock")
+            for path in (final, staging, lock):
+                if path.exists() or path.is_symlink():
+                    path.unlink()
+        workflowctl.atomic_write_json(ledger_path, ledger)
+        for event in (verification, conformance):
+            project_adapter.prepare_project_receipt(root, ledger_path, event["id"])
+            project_adapter.bind_project_receipt(root, ledger_path, event["id"])
+            project_adapter.seal_project_receipt(root, ledger_path, event["id"])
+
+        report = project_adapter.status(root, ledger_path)
+        task = report["state"]["features"]["FEAT-002"]["tasks"]["TASK-002-04"]
+        self.assertEqual(task["completion_gate"], "verified")
+        self.assertEqual(
+            project_adapter.main([
+                "status", str(root), "--event-ledger", str(ledger_path),
+            ]),
+            0,
+        )
+        self.assertEqual(
+            project_adapter.main([
+                "check", str(root), "--event-ledger", str(ledger_path),
+                "--gate", "implementation-completion", "--subject-id", "TASK-002-04",
+            ]),
+            0,
+        )
+
     def test_production_host_clean_status_allows_only_current_receipts(self) -> None:
         temporary, root, ledger_path, _head, _checkpoint, _paths = self.production_dependent_attempt_fixture()
         self.addCleanup(temporary.cleanup)
@@ -915,6 +989,304 @@ class WorkflowPrototypeTest(unittest.TestCase):
                 elif mutation in {"current-drift", "dirty"}:
                     target.write_bytes(subprocess.run(["git", "show", f"{original_event['head_revision']}:{changed_paths[0]}"], cwd=root, check=True, capture_output=True).stdout)
                 temporary.cleanup()
+
+    def test_implementation_history_ordinary_shape_is_compatible(self) -> None:
+        temporary, root, ledger_path, _head, _checkpoint, _changed_paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger = workflowctl.load_json(ledger_path)
+        implementation = next(event for event in ledger["events"] if event["id"] == "EV-IMPLEMENT-B")
+        implementation.pop("head_blob_digests")
+        implementation.pop("current_blob_digests")
+        history = workflowctl.validate_implementation_history(root, implementation, check_clean=False)
+        self.assertEqual(history["head_revision"], history["current_revision"])
+
+    def test_implementation_history_post_head_allowlist_and_boundary_matrix(self) -> None:
+        temporary, root, ledger_path, _head, _checkpoint, _changed_paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger = workflowctl.load_json(ledger_path)
+        implementation = next(event for event in ledger["events"] if event["id"] == "EV-IMPLEMENT-B")
+
+        allowed = root / "documents/tools/workflowctl/README.md"
+        capture_allowed = root / "documents/tools/workflowctl/capture_command.py"
+        allowed.parent.mkdir(parents=True, exist_ok=True)
+        allowed.write_text("# workflow receipt note\n", encoding="utf-8")
+        capture_allowed.write_text("# capture producer\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(allowed.relative_to(root)), str(capture_allowed.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "workflow receipt note", "--", str(allowed.relative_to(root)), str(capture_allowed.relative_to(root))], cwd=root, check=True)
+        implementation["current_revision"] = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        history = workflowctl.validate_implementation_history(root, implementation, check_clean=False)
+        self.assertEqual(
+            history["workflow_paths"],
+            ["documents/tools/workflowctl/README.md", "documents/tools/workflowctl/capture_command.py"],
+        )
+
+        allowed.write_text("# workflow receipt note v2\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(allowed.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "workflow receipt note update", "--", str(allowed.relative_to(root))], cwd=root, check=True)
+        implementation["current_revision"] = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        history = workflowctl.validate_implementation_history(root, implementation, check_clean=False)
+        self.assertEqual(
+            history["workflow_paths"],
+            ["documents/tools/workflowctl/README.md", "documents/tools/workflowctl/capture_command.py"],
+        )
+
+        forbidden = root / "backend/usecase/forbidden.go"
+        forbidden.write_text("package usecase\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(forbidden.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "forbidden product change", "--", str(forbidden.relative_to(root))], cwd=root, check=True)
+        implementation["current_revision"] = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        with self.assertRaises(workflowctl.PrototypeError):
+            workflowctl.validate_implementation_history(root, implementation, check_clean=False)
+
+    def test_implementation_history_rejects_non_current_merge_and_add_revert(self) -> None:
+        temporary, root, ledger_path, _head, _checkpoint, _changed_paths = self.production_dependent_attempt_fixture()
+        self.addCleanup(temporary.cleanup)
+        ledger = workflowctl.load_json(ledger_path)
+        implementation = next(event for event in ledger["events"] if event["id"] == "EV-IMPLEMENT-B")
+
+        non_current = dict(implementation)
+        non_current["current_revision"] = non_current["base_revision"]
+        with self.assertRaises(workflowctl.PrototypeError):
+            workflowctl.validate_implementation_history(root, non_current, check_clean=False)
+
+        non_descendant = dict(implementation)
+        non_descendant["head_revision"] = non_descendant["base_revision"]
+        with self.assertRaises(workflowctl.PrototypeError):
+            workflowctl.validate_implementation_history(root, non_descendant, check_clean=False)
+
+        reverted = root / "backend/usecase/reverted.go"
+        reverted.write_text("package usecase\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(reverted.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "temporary product path", "--", str(reverted.relative_to(root))], cwd=root, check=True)
+        reverted.unlink()
+        subprocess.run(["git", "add", "-u", str(reverted.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "revert temporary product path", "--", str(reverted.relative_to(root))], cwd=root, check=True)
+        non_current["current_revision"] = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        with self.assertRaises(workflowctl.PrototypeError):
+            workflowctl.validate_implementation_history(root, non_current, check_clean=False)
+
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "workflow receipt snapshot"], cwd=root, check=True)
+        subprocess.run(["git", "checkout", "-qb", "workflow-side"], cwd=root, check=True)
+        side = root / "documents/tools/workflowctl/profile-contract.md"
+        side.parent.mkdir(parents=True, exist_ok=True)
+        side.write_text("# profile\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(side.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "workflow side", "--", str(side.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "checkout", "-q", "-"], cwd=root, check=True)
+        main = root / "documents/tools/workflowctl/README.md"
+        main.parent.mkdir(parents=True, exist_ok=True)
+        main.write_text("# workflow main\n", encoding="utf-8")
+        subprocess.run(["git", "add", str(main.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "workflow main", "--", str(main.relative_to(root))], cwd=root, check=True)
+        subprocess.run(["git", "merge", "--no-ff", "-qm", "workflow merge", "workflow-side"], cwd=root, check=True)
+        non_current["current_revision"] = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        with self.assertRaises(workflowctl.PrototypeError):
+            workflowctl.validate_implementation_history(root, non_current, check_clean=False)
+
+    def test_frozen_allowlist_rejects_modify_revert_rename_delete_and_type_change(self) -> None:
+        for mutation in ("modify_revert", "rename", "delete", "type_change"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "repo"
+                root.mkdir()
+                readme = root / "documents/tools/workflowctl/README.md"
+                readme.parent.mkdir(parents=True)
+                readme.write_text("baseline workflow\n", encoding="utf-8")
+
+                def git(*args: str) -> str:
+                    return subprocess.run(
+                        ["git", *args],
+                        cwd=root,
+                        capture_output=True,
+                        check=True,
+                        text=True,
+                    ).stdout.strip()
+
+                git("init", "-q")
+                git("config", "user.email", "test@example.invalid")
+                git("config", "user.name", "Test")
+                git("add", ".")
+                git("commit", "-qm", "checkpoint")
+                checkpoint = git("rev-parse", "HEAD")
+                implementation_path = root / "implementation.txt"
+                implementation_path.write_text("implementation\n", encoding="utf-8")
+                git("add", "implementation.txt")
+                git("commit", "-qm", "implementation")
+                head = git("rev-parse", "HEAD")
+                implementation_digest = project_adapter.digest(implementation_path)
+
+                if mutation == "modify_revert":
+                    readme.write_text("workflow v1\n", encoding="utf-8")
+                    git("add", str(readme.relative_to(root)))
+                    git("commit", "-qm", "workflow modify")
+                    readme.write_text("baseline workflow\n", encoding="utf-8")
+                    git("add", str(readme.relative_to(root)))
+                    git("commit", "-qm", "workflow revert")
+                elif mutation == "rename":
+                    renamed = readme.with_name("renamed.md")
+                    git("mv", str(readme.relative_to(root)), str(renamed.relative_to(root)))
+                    git("commit", "-qm", "workflow rename")
+                elif mutation == "delete":
+                    readme.unlink()
+                    git("add", "-u", str(readme.relative_to(root)))
+                    git("commit", "-qm", "workflow delete")
+                else:
+                    outside = root.parent / "outside-workflow-target"
+                    outside.write_text("outside\n", encoding="utf-8")
+                    readme.unlink()
+                    readme.symlink_to(outside)
+                    git("add", "-A", str(readme.relative_to(root)))
+                    git("commit", "-qm", "workflow type change")
+
+                current = git("rev-parse", "HEAD")
+                implementation = {
+                    "base_revision": checkpoint,
+                    "head_revision": head,
+                    "current_revision": current,
+                    "changed_paths": ["implementation.txt"],
+                    "head_blob_digests": {"implementation.txt": implementation_digest},
+                    "current_blob_digests": {"implementation.txt": implementation_digest},
+                }
+                with self.assertRaises(workflowctl.PrototypeError):
+                    workflowctl.validate_implementation_history(root, implementation)
+
+    def test_frozen_attempt_session_host_and_capture_use_post_head_current(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            implementation_path = root / "implementation.txt"
+            implementation_path.write_text("baseline\n", encoding="utf-8")
+            readme_path = root / "documents/tools/workflowctl/README.md"
+            readme_path.parent.mkdir(parents=True)
+            readme_path.write_text("baseline workflow\n", encoding="utf-8")
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=root,
+                    capture_output=True,
+                    check=True,
+                    text=True,
+                ).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            git("add", ".")
+            git("commit", "-qm", "checkpoint")
+            checkpoint = git("rev-parse", "HEAD")
+            implementation_path.write_text("implementation\n", encoding="utf-8")
+            git("add", "implementation.txt")
+            git("commit", "-qm", "implementation")
+            head = git("rev-parse", "HEAD")
+            head_digest = project_adapter.digest(implementation_path)
+            readme_path.write_text("workflow-only follow-up\n", encoding="utf-8")
+            git("add", "documents/tools/workflowctl/README.md")
+            git("commit", "-qm", "workflow follow-up")
+            current = git("rev-parse", "HEAD")
+            implementation = {
+                "base_revision": checkpoint,
+                "head_revision": head,
+                "current_revision": current,
+                "changed_paths": ["implementation.txt"],
+                "head_blob_digests": {"implementation.txt": head_digest},
+                "current_blob_digests": {"implementation.txt": head_digest},
+            }
+            history = workflowctl.validate_implementation_history(root, implementation)
+            self.assertEqual(history["workflow_paths"], ["documents/tools/workflowctl/README.md"])
+            project_adapter._validate_session_v2_implementation(
+                root,
+                implementation,
+                latest_for_task=True,
+                head_required=True,
+                expected_base=checkpoint,
+            )
+            pair = (
+                "TASK-001-01",
+                {"id": "CHECKPOINT-VERIFY", "observed_revision": checkpoint},
+                {
+                    "id": "CHECKPOINT-CONFORMANCE",
+                    "subject_id": "TASK-001-01",
+                    "checkpoint_verification_event_id": "CHECKPOINT-VERIFY",
+                    "workflow_sequence": 1,
+                },
+            )
+            project_adapter.validate_host_frozen_attempt(
+                root,
+                {},
+                checkpoint,
+                [pair],
+                {"workflow_sequence": 2},
+                {**implementation, "workflow_sequence": 3},
+            )
+            self.assertEqual(
+                project_adapter.implementation_observation(root, {**implementation, "outcome": "observed"}),
+                "observed",
+            )
+
+            with tempfile.TemporaryDirectory() as evidence_directory:
+                raw_path = Path(evidence_directory) / "verification.json"
+                capture = subprocess.run(
+                    [
+                        sys.executable,
+                        str(PROTOTYPE_ROOT / "capture_command.py"),
+                        "--root",
+                        str(root),
+                        "--output",
+                        str(raw_path),
+                        "--profile",
+                        "verification",
+                        "--implementation-event-id",
+                        "IMPLEMENT-POST-HEAD",
+                        "--revision",
+                        current,
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "pass",
+                    ],
+                    cwd=PROTOTYPE_ROOT,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "CODEX_SESSION_ID": "SESSION-POST-HEAD"},
+                )
+                self.assertEqual(capture.returncode, 0, capture.stderr)
+                raw = workflowctl.load_json(raw_path)
+                self.assertEqual(
+                    raw["binding"],
+                    {
+                        "implementation_event_id": "IMPLEMENT-POST-HEAD",
+                        "profile": "verification",
+                        "revision": current,
+                    },
+                )
+                project_adapter._validate_session_v2_raw(
+                    root,
+                    "SESSION-POST-HEAD",
+                    implementation,
+                    {
+                        "evidence": [{"path": raw_path.resolve().as_posix(), "digest": project_adapter.digest(raw_path)}],
+                        "outcome": "pass",
+                        "tool_version": raw["environment"]["tool_version"],
+                    },
+                    expected_revision=current,
+                    expected_binding={
+                        "implementation_event_id": "IMPLEMENT-POST-HEAD",
+                        "profile": "verification",
+                        "revision": current,
+                    },
+                )
 
     def test_production_multiple_dependencies_last_missing_stays_blocked(self) -> None:
         temporary, root, ledger_path, _event, _raw, _checkpoint, _canonical, _handoff = self.production_checkpoint_fixture(
@@ -1526,7 +1898,44 @@ class WorkflowPrototypeTest(unittest.TestCase):
             add("conformance", "pass", "FEAT-001", "TASK-001-01", implementation_event_id=impl_one, verification_event_id=verify_one)
             events.append(deferred_preflight)
             impl_two = impl("FEAT-002", "TASK-002-01", task_data[1][2], head_one, head_two, "impl-two.txt")
-            verify_two = add("verification", "pass", "FEAT-002", "TASK-002-01", implementation_event_id=impl_two, evidence=[raw("two", head_two)], tool_version="go test")
+            workflow_path = root / "documents/tools/workflowctl/README.md"
+            workflow_path.parent.mkdir(parents=True, exist_ok=True)
+            workflow_path.write_text("workflow-only follow-up\n", encoding="utf-8")
+            git("add", "documents/tools/workflowctl/README.md")
+            git("commit", "-qm", "workflow-only follow-up")
+            current_two = git("rev-parse", "HEAD")
+            implementation_event = next(event for event in events if event["id"] == impl_two)
+            implementation_event["current_revision"] = current_two
+            implementation_event["current_blob_digests"] = dict(implementation_event["head_blob_digests"])
+            captured_two = evidence_dir / "two-captured.json"
+            capture = subprocess.run(
+                [
+                    sys.executable,
+                    str(PROTOTYPE_ROOT / "capture_command.py"),
+                    "--root", str(root),
+                    "--output", str(captured_two),
+                    "--profile", "verification",
+                    "--implementation-event-id", impl_two,
+                    "--revision", current_two,
+                    "--", sys.executable, "-c", "pass",
+                ],
+                cwd=PROTOTYPE_ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "CODEX_SESSION_ID": session_id},
+            )
+            self.assertEqual(capture.returncode, 0, capture.stderr)
+            captured_value = workflowctl.load_json(captured_two)
+            verify_two = add(
+                "verification",
+                "pass",
+                "FEAT-002",
+                "TASK-002-01",
+                implementation_event_id=impl_two,
+                evidence=[{"path": captured_two.resolve().as_posix(), "digest": project_adapter.digest(captured_two)}],
+                tool_version=captured_value["environment"]["tool_version"],
+            )
             add("conformance", "pass", "FEAT-002", "TASK-002-01", implementation_event_id=impl_two, verification_event_id=verify_two)
             for workflow_sequence, event in enumerate(events, start=1):
                 event["workflow_sequence"] = workflow_sequence
@@ -1541,6 +1950,7 @@ class WorkflowPrototypeTest(unittest.TestCase):
             for gate, subject in (("implementation-start", "TASK-002-01"), ("implementation-completion", "TASK-002-01"), ("implementation-completion", "FEAT-002")):
                 output = Path(directory) / f"{gate}-{subject}.json"
                 self.assertEqual(project_adapter.main(["check", str(root), "--session-evidence", str(evidence), "--gate", gate, "--subject-id", subject, "--output", str(output)]), 0)
+            self.assertEqual(project_adapter.main(["status", str(root), "--session-evidence", str(evidence)]), 0)
             inverse = json.loads(json.dumps(value))
             inverse_preflight = next(event for event in inverse["events"] if event["id"] == task_data[1][2])
             inverse["events"].remove(inverse_preflight)

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -57,6 +58,40 @@ EVENT_REFERENCES = {
     "verification": [("implementation_event_id", "implementation", "subject")],
     "conformance": [("implementation_event_id", "implementation", "subject"), ("verification_event_id", "verification", "subject")],
 }
+
+# The post-implementation exception is intentionally narrower than the
+# repository's general workflow namespace.  Keep this list explicit: allowing
+# an arbitrary ``.ai``/``.agents`` path would let an implementation hide a
+# product change behind a workflow-looking directory.
+WORKFLOW_OWNED_PATHS = frozenset({
+    ".agents/skills/impl-project-verification/SKILL.md",
+    ".agents/skills/implementation-assurance-review/references/profile-contract.md",
+    ".agents/skills/implementation-orchestrator/SKILL.md",
+    ".ai/skill-tests/CHANGELOG.md",
+    ".ai/skill-tests/impl-project-verification/checkpoint-attestation-phase-sensitive.yaml",
+    ".ai/skill-tests/implementation-assurance-review/checkpoint-attestation-phase-sensitive.yaml",
+    ".ai/skill-tests/implementation-orchestrator/checkpoint-attestation-phase-sensitive.yaml",
+    "documents/.agents/skill-references/workflow-contract.md",
+    "documents/tools/workflowctl/README.md",
+    "documents/tools/workflowctl/capture_command.py",
+    "documents/tools/workflowctl/project_adapter.py",
+    "documents/tools/workflowctl/tests/test_workflowctl.py",
+    "documents/tools/workflowctl/workflowctl.py",
+})
+WORKFLOW_OWNED_ROOTS = frozenset({
+    ".agents/skills/impl-project-verification",
+    ".agents/skills/implementation-assurance-review",
+    ".agents/skills/implementation-orchestrator",
+    ".ai/skill-tests",
+    "documents/.agents/skill-references",
+    "documents/tools/workflowctl",
+})
+WORKFLOW_FORBIDDEN_PREFIXES = (
+    ".ai/workflow/",
+    "documents/.ai/workflow/",
+    "documents/features/",
+    "documents/discussion-views/",
+)
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -146,6 +181,283 @@ def safe_path(root: Path, relative: str) -> Path:
     if resolved != resolved_root and resolved_root not in resolved.parents:
         raise PrototypeError(f"path escapes fixture root: {relative}")
     return resolved
+
+
+def _git_revision(root: Path, revision: str) -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", f"{revision}^{{commit}}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or result.stdout.strip() != revision:
+        raise PrototypeError(f"implementation revision is not a repository commit: {revision}")
+    return revision
+
+
+def _is_git_repository(root: Path) -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True, check=False,
+    )
+    return result.returncode == 0 and Path(result.stdout.strip()).resolve() == root.resolve()
+
+
+def _git_changed_paths(root: Path, old: str, new: str) -> list[tuple[str, list[str]]]:
+    """Return status and all path names for a diff, with rename expansion."""
+    result = subprocess.run(
+        ["git", "diff", "--no-renames", "--name-status", old, new],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PrototypeError("cannot inspect implementation Git diff")
+    changed: list[tuple[str, list[str]]] = []
+    for line in result.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) < 2 or not fields[0]:
+            raise PrototypeError("implementation Git diff contains malformed status")
+        changed.append((fields[0], fields[1:]))
+    return changed
+
+
+def _git_commit_paths(root: Path, base: str, current: str) -> list[tuple[str, list[str], str]]:
+    result = subprocess.run(
+        ["git", "rev-list", "--reverse", "--parents", f"{base}..{current}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PrototypeError("cannot enumerate implementation commits")
+    commits: list[tuple[str, list[str], str]] = []
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            raise PrototypeError("implementation history must be linear and non-merge")
+        commit, parent = fields
+        changes = _git_changed_paths(root, parent, commit)
+        if not changes:
+            raise PrototypeError("implementation history contains an empty commit")
+        for status, paths in changes:
+            if status not in {"A", "M"} or len(paths) != 1:
+                raise PrototypeError("implementation history contains a deleted, renamed, or type-changed path")
+            _git_tree_mode(root, commit, paths[0])
+        commits.append((commit, [item for _status, paths in changes for item in paths], parent))
+    return commits
+
+
+def _git_tree_mode(root: Path, revision: str, relative: str) -> str:
+    result = subprocess.run(
+        ["git", "ls-tree", revision, "--", relative],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PrototypeError(f"cannot inspect implementation tree path: {relative}")
+    entries = [line for line in result.stdout.splitlines() if line]
+    if len(entries) != 1:
+        raise PrototypeError(f"implementation path is deleted or ambiguous: {relative}")
+    fields = entries[0].split(None, 3)
+    if len(fields) != 4 or fields[1] != "blob":
+        raise PrototypeError(f"implementation path is not a regular file: {relative}")
+    if fields[0] not in {"100644", "100755"}:
+        raise PrototypeError(f"implementation path has an unsupported type: {relative}")
+    return fields[0]
+
+
+def _git_blob_digest(root: Path, revision: str, relative: str) -> str:
+    _git_tree_mode(root, revision, relative)
+    result = subprocess.run(
+        ["git", "show", f"{revision}:{relative}"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PrototypeError(f"implementation blob is unavailable: {relative}")
+    return "sha256:" + hashlib.sha256(result.stdout).hexdigest()
+
+
+def _git_blob_oid(root: Path, revision: str, relative: str) -> str | None:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", f"{revision}:{relative}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def _workflow_path_allowed(relative: str) -> bool:
+    return relative in WORKFLOW_OWNED_PATHS and any(
+        relative == root or relative.startswith(root + "/")
+        for root in WORKFLOW_OWNED_ROOTS
+    )
+
+
+def validate_implementation_history(
+    root: Path,
+    event: dict[str, Any],
+    *,
+    allowed_status_paths: set[str] | None = None,
+    check_clean: bool = True,
+    require_current_head: bool = True,
+) -> dict[str, list[str] | str]:
+    """Validate an implementation's immutable Git range and post-head exception.
+
+    The validator is read-only and deliberately accepts the legacy event shape:
+    no new event or schema fields are needed.  ``changed_paths`` describes the
+    product implementation range (base..head); only the narrow workflow-owned
+    allowlist may appear in the later head..current range.
+    """
+    revisions = [event.get(name) for name in ("base_revision", "head_revision", "current_revision")]
+    if not all(isinstance(value, str) and value for value in revisions):
+        raise PrototypeError("implementation revision evidence is incomplete")
+    base, head, current = (str(value) for value in revisions)
+    for revision in (base, head, current):
+        _git_revision(root, revision)
+    if base == head or head == current:
+        if base == head:
+            raise PrototypeError("implementation base and head must differ")
+    if subprocess.run(
+        ["git", "merge-base", "--is-ancestor", base, head], cwd=root, check=False,
+        capture_output=True,
+    ).returncode != 0:
+        raise PrototypeError("implementation base is not an ancestor of head")
+    if subprocess.run(
+        ["git", "merge-base", "--is-ancestor", head, current], cwd=root, check=False,
+        capture_output=True,
+    ).returncode != 0:
+        raise PrototypeError("implementation head is not an ancestor of current")
+    repository_head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False,
+    )
+    if repository_head.returncode != 0:
+        raise PrototypeError("cannot observe repository HEAD")
+    observed_head = repository_head.stdout.strip()
+    if require_current_head and observed_head != current:
+        raise PrototypeError("implementation current revision is not repository HEAD")
+    if not require_current_head and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", current, observed_head],
+        cwd=root, capture_output=True, check=False,
+    ).returncode != 0:
+        raise PrototypeError("historical implementation current revision is not an ancestor of HEAD")
+
+    if check_clean:
+        status = subprocess.run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if status.returncode != 0:
+            raise PrototypeError("implementation repository status is unavailable")
+        allowed = allowed_status_paths or set()
+        dirty = []
+        for line in status.stdout.splitlines():
+            relative = line[3:].strip() if len(line) >= 4 else line
+            if relative not in allowed:
+                dirty.append(relative)
+        if dirty:
+            raise PrototypeError("implementation repository is not clean")
+
+    changed = event.get("changed_paths")
+    if (
+        not isinstance(changed, list)
+        or not changed
+        or not all(isinstance(path, str) and path for path in changed)
+        or len(changed) != len(set(changed))
+        or any(Path(path).is_absolute() or ".." in Path(path).parts for path in changed)
+    ):
+        raise PrototypeError("implementation changed_paths is malformed")
+    changed_paths = [str(path) for path in changed]
+    aggregate = _git_changed_paths(root, base, head)
+    aggregate_paths = [path for _status, paths in aggregate for path in paths]
+    if sorted(changed_paths) != sorted(aggregate_paths):
+        raise PrototypeError("implementation changed_paths does not match git diff")
+    workflow_aggregate_paths: list[str] = []
+    # The strict per-commit/post-head policy is only for a frozen checkpoint
+    # attempt. Ordinary and historical events with ``head == current`` retain
+    # their established compatibility, including prior merge/empty/delete
+    # history in the implementation range.
+    if head != current:
+        commits = _git_commit_paths(root, base, current)
+        head_index = next((index for index, item in enumerate(commits) if item[0] == head), None)
+        if head_index is None:
+            raise PrototypeError("implementation head is not in the linear commit history")
+        base_head_commits = commits[: head_index + 1]
+        # The commit range is linear, so the first post-head commit is the
+        # first commit not contained in base..head. Check every parent diff
+        # to prevent add-then-revert paths from disappearing in the aggregate.
+        for commit, paths, _parent in base_head_commits:
+            if not set(paths) <= set(changed_paths):
+                raise PrototypeError("implementation commit changes differ from changed_paths")
+            if commit == head:
+                break
+        post_head = commits[head_index + 1 :]
+        workflow_paths = [path for _commit, paths, _parent in post_head for path in paths]
+        for _commit, paths, _parent in post_head:
+            if any(not _workflow_path_allowed(path) for path in paths):
+                raise PrototypeError("post-head commit is outside the workflow-owned allowlist")
+            if set(paths) & set(changed_paths):
+                raise PrototypeError("post-head workflow commit overlaps implementation changed_paths")
+            for path in paths:
+                if any(path.startswith(prefix) for prefix in WORKFLOW_FORBIDDEN_PREFIXES):
+                    raise PrototypeError("post-head workflow commit crosses a protected artifact boundary")
+        path_history: dict[str, list[str | None]] = {
+            path: [_git_blob_oid(root, head, path)]
+            for path in workflow_paths
+        }
+        for commit, paths, _parent in post_head:
+            for path in paths:
+                current_oid = _git_blob_oid(root, commit, path)
+                if current_oid in path_history[path]:
+                    raise PrototypeError("post-head workflow history contains a modify-then-revert path")
+                path_history[path].append(current_oid)
+        workflow_aggregate = _git_changed_paths(root, head, current)
+        workflow_aggregate_paths = [path for _status, paths in workflow_aggregate for path in paths]
+        if set(workflow_paths) != set(workflow_aggregate_paths):
+            raise PrototypeError("post-head commit history does not match aggregate workflow diff")
+        if any(not _workflow_path_allowed(path) for path in workflow_aggregate_paths):
+            raise PrototypeError("aggregate post-head diff is outside the workflow-owned allowlist")
+
+    # Blob maps are required only for the frozen checkpoint form, where the
+    # implementation head is followed by workflow-only commits.  Older and
+    # ordinary attempts have head == current and remain schema-compatible.
+    head_digests = event.get("head_blob_digests")
+    current_digests = event.get("current_blob_digests")
+    frozen_attempt = head != current
+    if frozen_attempt or head_digests is not None or current_digests is not None:
+        if not isinstance(head_digests, dict) or not isinstance(current_digests, dict):
+            raise PrototypeError("implementation head/current blob digests are required")
+        if set(head_digests) != set(changed_paths) or set(current_digests) != set(changed_paths):
+            raise PrototypeError("implementation blob digest paths do not match changed_paths")
+        for relative in changed_paths:
+            target = root / relative
+            if target.is_symlink() or not target.is_file():
+                raise PrototypeError(f"implementation changed path is not a regular file: {relative}")
+            head_digest = _git_blob_digest(root, head, relative)
+            current_digest = _git_blob_digest(root, current, relative)
+            if head_digests.get(relative) != head_digest or current_digests.get(relative) != current_digest or head_digest != current_digest:
+                raise PrototypeError(f"implementation blob changed after head observation: {relative}")
+    return {
+        "base_revision": base,
+        "head_revision": head,
+        "current_revision": current,
+        "implementation_paths": sorted(changed_paths),
+        "workflow_paths": sorted(set(workflow_aggregate_paths)),
+        "aggregate_paths": sorted(set(changed_paths) | set(workflow_aggregate_paths)),
+    }
 
 
 def subject_digest(root: Path, paths: list[str]) -> str:
@@ -315,6 +627,20 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
     paths = subject["paths"]
     if not paths or not all(isinstance(item, str) and item for item in paths):
         raise PrototypeError("receipt subject.paths must be non-empty strings")
+    history = None
+    if kind == "conformance" and _is_git_repository(root):
+        implementation = ledger.get(event.get("implementation_event_id"))
+        if implementation is None or implementation.get("type") != "implementation":
+            raise PrototypeError("conformance has no implementation event")
+        observed_head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False,
+        ).stdout.strip()
+        history = validate_implementation_history(
+            root,
+            implementation,
+            check_clean=False,
+            require_current_head=implementation.get("current_revision") == observed_head,
+        )
     if kind in {"verification", "checkpoint-verification"}:
         evidence_entries = receipt.get("evidence")
         if not isinstance(evidence_entries, list) or not evidence_entries or evidence_entries != event.get("evidence"):
@@ -323,7 +649,21 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
         implementation = ledger.get(event.get("implementation_event_id")) if kind == "verification" else None
         if kind == "verification" and (implementation is None or implementation.get("type") != "implementation"):
             raise PrototypeError("verification evidence has no implementation event")
-        expected_revision = implementation.get("head_revision") if implementation is not None else event.get("observed_revision")
+        if kind == "verification" and implementation is not None and _is_git_repository(root):
+            observed_head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False,
+            ).stdout.strip()
+            history = validate_implementation_history(
+                root,
+                implementation,
+                check_clean=False,
+                require_current_head=implementation.get("current_revision") == observed_head,
+            )
+        expected_revision = (
+            history["current_revision"] if history is not None
+            else implementation.get("head_revision") if implementation is not None
+            else event.get("observed_revision")
+        )
         if not isinstance(expected_revision, str) or not expected_revision:
             raise PrototypeError(f"{kind} evidence revision is missing")
         for entry in evidence_entries:
@@ -355,6 +695,15 @@ def _validate_receipt_shape(root: Path, receipt: dict[str, Any], ledger: dict[st
                 raise PrototypeError(f"{kind} raw evidence schema is malformed")
             if environment.get("git_revision") != expected_revision:
                 raise PrototypeError(f"{kind} evidence revision does not match expected revision")
+            if history is not None and history["head_revision"] != history["current_revision"]:
+                binding = raw.get("binding")
+                expected_binding = {
+                    "implementation_event_id": str(implementation["id"]),
+                    "profile": "verification",
+                    "revision": str(expected_revision),
+                }
+                if binding != expected_binding:
+                    raise PrototypeError("verification evidence must be freshly bound to current revision")
             relative_cwd = environment.get("root_relative_cwd")
             if not isinstance(relative_cwd, str):
                 raise PrototypeError(f"{kind} evidence cwd is missing")
@@ -465,7 +814,14 @@ def scope_for_event(root: Path, ledger: dict[str, dict[str, Any]], event: dict[s
     implementation = current_event(ledger, "implementation", subject_id)
     if implementation is None:
         raise PrototypeError("implementation event is required after preflight")
-    implementation_paths = set(implementation.get("changed_paths", []))
+    revision_base = implementation.get("base_revision")
+    revision_current = implementation.get("current_revision")
+    if isinstance(revision_base, str) and isinstance(revision_current, str) and _is_git_repository(root):
+        implementation_paths = {
+            path for _status, paths in _git_changed_paths(root, revision_base, revision_current) for path in paths
+        }
+    else:
+        implementation_paths = set(implementation.get("changed_paths", []))
     _, preflight = _current_receipt(ledger, "preflight", subject_id)
     execution = base | {preflight} | implementation_paths
     if event_type == "verification":

@@ -412,7 +412,18 @@ def _validate_session_v2_implementation(
     latest_for_task: bool,
     head_required: bool,
     expected_base: str | None = None,
-) -> None:
+) -> dict[str, object] | None:
+    try:
+        # The same Git history policy applies to current and replayed events;
+        # only the latest event is required to point at repository HEAD.
+        history = engine.validate_implementation_history(root, event, require_current_head=head_required)
+    except engine.PrototypeError as error:
+        raise SessionGateNotSatisfied(str(error)) from error
+    # Keep the existing detailed blob checks below for the session-specific
+    # error vocabulary, while the shared validator owns Git history, commit
+    # topology, scope, and post-head workflow policy.
+    if expected_base is not None and history is not None and history["base_revision"] != expected_base:
+        raise SessionGateNotSatisfied("frozen checkpoint attempt base revision does not match the planning checkpoint")
     revisions = [event.get(name) for name in ("base_revision", "head_revision", "current_revision")]
     if not all(isinstance(value, str) and value for value in revisions):
         raise SessionGateNotSatisfied("implementation revision evidence is incomplete")
@@ -426,7 +437,11 @@ def _validate_session_v2_implementation(
     if _run_git(root, "rev-parse", "--verify", f"{current}^{{commit}}") != current:
         raise SessionGateNotSatisfied("implementation current revision is not a repository commit")
     repository_head = _run_git(root, "rev-parse", "HEAD")
-    if head_required and (repository_head != current or current != head):
+    # ``head_required`` means the attempt's *current* observation must be the
+    # repository HEAD.  A checkpoint-frozen attempt deliberately has
+    # ``base < head < current == HEAD`` after workflow-only commits, so the
+    # implementation head itself must not be required to equal HEAD.
+    if head_required and repository_head != current:
         raise SessionGateNotSatisfied("latest implementation current revision is not the observed head")
     if not head_required:
         descendant = subprocess.run(
@@ -467,36 +482,40 @@ def _validate_session_v2_implementation(
 
     digests = event.get("head_blob_digests")
     current_digests = event.get("current_blob_digests")
-    if not isinstance(digests, dict) or not isinstance(current_digests, dict):
-        raise SessionGateNotSatisfied("implementation head/current blob digests are required")
-    if set(digests) != set(changed) or set(current_digests) != set(changed):
-        raise SessionGateNotSatisfied("implementation blob digest paths do not match changed_paths")
-    for relative in changed:
-        target = root / relative
-        if target.is_symlink():
-            raise SessionGateNotSatisfied(f"implementation changed path is a symlink: {relative}")
-        head_bytes = subprocess.run(
-            ["git", "show", f"{head}:{relative}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if head_bytes.returncode != 0:
-            raise SessionGateNotSatisfied(f"implementation head blob is unavailable: {relative}")
-        head_digest = "sha256:" + hashlib.sha256(head_bytes.stdout).hexdigest()
-        if not target.is_file():
-            raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
-        observed_tree = subprocess.run(
-            ["git", "show", f"{repository_head}:{relative}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if observed_tree.returncode != 0:
-            raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
-        current_digest = "sha256:" + hashlib.sha256(observed_tree.stdout).hexdigest()
-        if digests.get(relative) != head_digest or current_digests.get(relative) != current_digest or head_digest != current_digest:
-            raise SessionGateNotSatisfied(f"implementation blob changed after head observation: {relative}")
+    # Frozen checkpoint attempts (head != current) must carry immutable blob
+    # maps.  Ordinary attempts retain the pre-existing event shape.
+    if head != current or digests is not None or current_digests is not None:
+        if not isinstance(digests, dict) or not isinstance(current_digests, dict):
+            raise SessionGateNotSatisfied("implementation head/current blob digests are required")
+        if set(digests) != set(changed) or set(current_digests) != set(changed):
+            raise SessionGateNotSatisfied("implementation blob digest paths do not match changed_paths")
+        for relative in changed:
+            target = root / relative
+            if target.is_symlink():
+                raise SessionGateNotSatisfied(f"implementation changed path is a symlink: {relative}")
+            head_bytes = subprocess.run(
+                ["git", "show", f"{head}:{relative}"],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )
+            if head_bytes.returncode != 0:
+                raise SessionGateNotSatisfied(f"implementation head blob is unavailable: {relative}")
+            head_digest = "sha256:" + hashlib.sha256(head_bytes.stdout).hexdigest()
+            if not target.is_file():
+                raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
+            observed_tree = subprocess.run(
+                ["git", "show", f"{repository_head}:{relative}"],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )
+            if observed_tree.returncode != 0:
+                raise SessionGateNotSatisfied(f"deleted implementation paths are unsupported: {relative}")
+            current_digest = "sha256:" + hashlib.sha256(observed_tree.stdout).hexdigest()
+            if digests.get(relative) != head_digest or current_digests.get(relative) != current_digest or head_digest != current_digest:
+                raise SessionGateNotSatisfied(f"implementation blob changed after head observation: {relative}")
+    return history
 
 
 def _regular_temp_file(path: Path, root: Path) -> None:
@@ -769,6 +788,7 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
         for feature in inventory.values()
         for task in feature["tasks"]
     }
+    implementation_histories: dict[str, dict[str, object]] = {}
     for event in events:
         if event["type"] in SESSION_EVIDENCE_V2_ATTESTATION_TYPES and _session_v2_subject(event) not in known_tasks:
             raise SessionGateNotSatisfied("checkpoint attestation references a Task absent from the repository")
@@ -918,12 +938,14 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
                 (candidate for candidate in events if candidate["type"] == "implementation"),
                 key=lambda candidate: candidate.get("workflow_sequence", events.index(candidate) + 1),
             )
-            _validate_session_v2_implementation(
+            history = _validate_session_v2_implementation(
                 root,
                 event,
                 latest_for_task=latest_for_task,
                 head_required=latest_implementation is event,
             )
+            if history is not None:
+                implementation_histories[event["id"]] = history
             checkpoint_ancestor = subprocess.run(
                 ["git", "merge-base", "--is-ancestor", checkpoint, str(event["head_revision"])],
                 cwd=root,
@@ -936,7 +958,33 @@ def session_evidence_status_v2(root: Path, evidence_path: Path) -> dict[str, obj
             implementation = by_id.get(event.get("implementation_event_id"))
             if implementation is None:
                 raise SessionGateNotSatisfied("verification implementation reference is missing")
-            _validate_session_v2_raw(root, session_id, implementation, event)
+            try:
+                implementation_is_current = implementation.get("current_revision") == _run_git(root, "rev-parse", "HEAD")
+                history = implementation_histories.get(str(implementation["id"]))
+                if history is None:
+                    history = engine.validate_implementation_history(
+                        root,
+                        implementation,
+                        require_current_head=implementation_is_current,
+                    )
+            except engine.PrototypeError as error:
+                raise SessionGateNotSatisfied(str(error)) from error
+            expected_revision = str(history["current_revision"])
+            expected_binding = None
+            if history["head_revision"] != history["current_revision"]:
+                expected_binding = {
+                    "implementation_event_id": str(implementation["id"]),
+                    "profile": "verification",
+                    "revision": expected_revision,
+                }
+            _validate_session_v2_raw(
+                root,
+                session_id,
+                implementation,
+                event,
+                expected_revision=expected_revision,
+                expected_binding=expected_binding,
+            )
         elif event["type"] == "checkpoint-verification":
             observed_revision = event.get("observed_revision")
             if observed_revision != checkpoint:
@@ -2060,7 +2108,20 @@ def project_scope(root: Path, ledger: dict[str, dict[str, object]], event: dict[
     scope.add(receipt_path(root, ledger[str(implementation["preflight_event_id"])]).relative_to(root).as_posix())
     changed_paths = [str(path) for path in implementation.get("changed_paths", [])]
     reject_discussion_receipt_paths(root, changed_paths, "an implementation receipt subject")
-    scope.update(changed_paths)
+    base = implementation.get("base_revision")
+    current = implementation.get("current_revision")
+    if not isinstance(base, str) or not isinstance(current, str):
+        raise engine.PrototypeError("implementation revisions are required for receipt scope")
+    if engine._is_git_repository(root):
+        scope.update(
+            path
+            for _status, paths in engine._git_changed_paths(root, base, current)
+            for path in paths
+        )
+    else:
+        # The standalone workflow fixtures intentionally use logical revision
+        # labels rather than a Git repository; preserve their legacy scope.
+        scope.update(changed_paths)
     if event_type == "verification":
         evidence_paths = [str(item["path"]) for item in event.get("evidence", [])]
         reject_discussion_receipt_paths(root, evidence_paths, "verification evidence")
@@ -2200,7 +2261,12 @@ def implementation_observation(root: Path, event: dict[str, object] | None) -> s
         paths = event.get("changed_paths")
         if not isinstance(paths, list) or not paths or not all(isinstance(path, str) for path in paths):
             return "unknown"
-        if not event.get("base_revision") or not event.get("head_revision") or event["base_revision"] == event["head_revision"] or event.get("current_revision") != event["head_revision"]:
+        if (
+            not event.get("base_revision")
+            or not event.get("head_revision")
+            or not event.get("current_revision")
+            or event["base_revision"] == event["head_revision"]
+        ):
             return "unknown"
         return "observed" if all(engine.safe_path(root, path).is_file() for path in paths) else "absent"
     except (engine.PrototypeError, KeyError, TypeError):
@@ -2345,8 +2411,17 @@ def validate_host_frozen_attempt(
     for revision in (checkpoint_revision, head, current):
         if _run_git(root, "rev-parse", "--verify", f"{revision}^{{commit}}") != revision:
             raise SessionGateNotSatisfied("host frozen attempt revision is not a repository commit")
+    try:
+        engine.validate_implementation_history(
+            root,
+            implementation_event,
+            allowed_status_paths=host_receipt_paths(root, ledger),
+            require_current_head=True,
+        )
+    except engine.PrototypeError as error:
+        raise SessionGateNotSatisfied(str(error)) from error
     repository_head = _run_git(root, "rev-parse", "HEAD")
-    if head != repository_head or current != repository_head:
+    if current != repository_head:
         raise SessionGateNotSatisfied("host frozen attempt is not at the current repository HEAD")
     if subprocess.run(["git", "merge-base", "--is-ancestor", checkpoint_revision, head], cwd=root, capture_output=True, check=False).returncode != 0:
         raise SessionGateNotSatisfied("host frozen attempt head is not descended from the planning checkpoint")
@@ -2397,6 +2472,23 @@ def derive_task_attempt(
     preflight, preflight_identity, preflight_event = current_receipt_state(root, ledger, "preflight", task_id)
     try:
         implementation_event = engine.current_event(ledger, "implementation", task_id)
+        if (
+            engine._is_git_repository(root)
+            and implementation_event is not None
+            and implementation_event.get("outcome") in {"completed", "observed"}
+        ):
+            try:
+                engine.validate_implementation_history(
+                    root,
+                    implementation_event,
+                    allowed_status_paths=host_receipt_paths(root, ledger),
+                )
+            except (engine.PrototypeError, SessionGateNotSatisfied):
+                # Preserve the adapter's existing status vocabulary while
+                # making host and session evidence share the same strict Git
+                # history policy.
+                implementation_event = dict(implementation_event)
+                implementation_event["_history_invalid"] = True
         verification, _, verification_event = current_receipt_state(root, ledger, "verification", task_id)
         conformance, conformance_identity, conformance_event = current_receipt_state(root, ledger, "conformance", task_id)
     except engine.PrototypeError:
@@ -2418,6 +2510,8 @@ def derive_task_attempt(
         implementation = "unknown"
     else:
         implementation = implementation_observation(root, implementation_event)
+        if implementation_event is not None and implementation_event.get("_history_invalid"):
+            implementation = "unknown"
     task_definition = next((task for feature in feature_inventory(root) for task in feature["tasks"] if str(task["id"]) == task_id), None)
     frozen_pairs: list[tuple[str, dict[str, object], dict[str, object]]] = []
     if isinstance(task_definition, dict) and preflight_event and implementation_event:
